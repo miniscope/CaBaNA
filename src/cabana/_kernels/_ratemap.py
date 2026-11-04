@@ -14,6 +14,41 @@ def contiguous_folds(n: int, n_folds: int) -> np.ndarray:
     return (np.arange(n) * n_folds) // max(n, 1)
 
 
+def gap_frames(gap_s: float, fs: float) -> int:
+    """Whole frames that cover ``gap_s`` seconds at ``fs`` Hz (rounded up; 0 for no gap)."""
+    if gap_s < 0:
+        raise ValueError(f"fold_gap_s must be >= 0 s, got {gap_s}")
+    # the tolerance keeps e.g. 1 s at 30 Hz at 30 frames despite float error
+    return int(np.ceil(gap_s * fs - 1e-9)) if gap_s > 0 else 0
+
+
+def fold_splits(frames: np.ndarray, n_folds: int, exclude: int = 0):
+    """Yield ``(test, train)`` bool masks over ``frames`` for each contiguous fold.
+
+    ``frames`` are the recording frame indices of the used frames, in increasing order.
+    Folds are :func:`contiguous_folds` over them.  Training frames within ``exclude``
+    recording frames of the test block are dropped, so at least ``exclude`` frames lie
+    between any training frame and any test frame.  Distances are in recording frames, so
+    masked frames inside the gap count toward it.  The first and last folds have a gap on
+    one side only.  ``exclude=0`` gives ``train = ~test``.
+    """
+    frames = np.asarray(frames)
+    fold = contiguous_folds(frames.size, n_folds)
+    for f in range(n_folds):
+        test = fold == f
+        train = ~test
+        if exclude > 0 and test.any():
+            t = frames[test]
+            train &= (frames < t[0] - exclude) | (frames > t[-1] + exclude)
+            if not train.any():
+                raise ValueError(
+                    f"fold_gap_s excludes {exclude} frames on each side of each test block, "
+                    f"which leaves fold {f + 1} of {n_folds} with no training frames; "
+                    "use a smaller fold_gap_s or more folds"
+                )
+        yield test, train
+
+
 def valid_states(occupancy_frames: np.ndarray, fs: float, min_occupancy_s: float) -> np.ndarray:
     """``(n_states,)`` bool: occupancy_s >= ``min_occupancy_s`` and > 0."""
     occ_s = np.asarray(occupancy_frames, dtype=np.float64) / fs

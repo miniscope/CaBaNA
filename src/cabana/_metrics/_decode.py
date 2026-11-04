@@ -4,7 +4,8 @@ Cross-validation folds are *contiguous blocks of time*, never random frames.
 Neural activity and behavior are both autocorrelated, so a random split puts
 near-identical neighbouring frames in train and test and inflates accuracy
 (leakage).  Holding out whole blocks is the survey's "hold out whole bouts or
-blocks of time".  See :func:`contiguous_folds`.
+blocks of time".  See :func:`contiguous_folds`.  ``fold_gap_s`` also leaves
+training frames next to each test block out of training (see :func:`.fold_splits`).
 
 Pair with the ``label_shuffle`` null (block-permuted labels), which loops over
 ``compute``, so per-call cost matters.
@@ -24,7 +25,7 @@ from sklearn.svm import LinearSVC
 from .._models import StateSpace
 from .._registry import Metric, register
 from .._results import Tail
-from ._ratemap import contiguous_folds
+from ._ratemap import contiguous_folds, fold_splits, gap_frames
 
 
 class _DecodeOut(NamedTuple):
@@ -35,6 +36,8 @@ class _DecodeOut(NamedTuple):
     overall: float
     n_frames: np.ndarray
     chance: np.ndarray
+    n_train: np.ndarray  # (n_folds,) training frames per fold
+    exclude: int  # training frames left out on each side of a test block
 
 
 @register("metric")
@@ -51,6 +54,13 @@ class DecodeStates(Metric):
         ``sklearn`` ``LinearSVC`` or ``LogisticRegression``.
     n_folds : int, default 5
         Number of contiguous time-block cross-validation folds (>= 2).
+    fold_gap_s : float, default 0.0
+        Temporal gap (s) between training and test data.  For each fold, training
+        frames within ``fold_gap_s`` of the held-out block are left out of training;
+        test frames are never dropped.  Rounded up to whole frames at ``fs`` (after
+        ``rebin_time``, whole bins) and measured in recording frames, so masked frames
+        count toward it.  A gap reduces, but does not remove, dependence between
+        training and test data.
     zscore : bool, default True
         Standardise each cell using the training fold's mean and s.d.
     balance : {"class_weight", "subsample"}, default "class_weight"
@@ -99,7 +109,9 @@ class DecodeStates(Metric):
     (``one_vs_rest``) or mean recall over valid states (``multiclass``);
     ``n_frames`` ``(n_states,)`` used frames per state; ``chance`` ``(n_states,)``
     chance level (0.5 for ``one_vs_rest``, ``1 / n_valid_states`` for
-    ``multiclass``, NaN for dropped states).
+    ``multiclass``, NaN for dropped states); ``n_train_frames`` ``(n_folds,)`` training
+    frames per fold (``multiclass``: of the kept frames); ``fold_exclusion_frames``
+    ``(1,)`` training frames left out on each side of a test block.
     """
 
     name: ClassVar[str] = "decode_states"
@@ -108,6 +120,8 @@ class DecodeStates(Metric):
         "accuracy_overall": (None,),
         "n_frames": ("state",),
         "chance": ("state",),
+        "n_train_frames": ("fold",),
+        "fold_exclusion_frames": (None,),
     }
     level: ClassVar[Literal["cell", "population"]] = "population"
     default_tail: ClassVar[Tail] = "upper"
@@ -117,6 +131,9 @@ class DecodeStates(Metric):
         "linear_svm", description="Linear SVM (LinearSVC) or logistic regression."
     )
     n_folds: int = Field(5, ge=2, description="Number of contiguous time-block CV folds.")
+    fold_gap_s: float = Field(
+        0.0, ge=0, allow_inf_nan=False, description="Gap (s) between training and test frames."
+    )
     zscore: bool = Field(True, description="Standardise cells with training-fold mean/s.d.")
     balance: Literal["class_weight", "subsample"] = Field(
         "class_weight", description="Class balancing: balanced class weights or subsampling."
@@ -174,22 +191,24 @@ class DecodeStates(Metric):
                 "use mode='one_vs_rest'"
             )
 
-    def _cv_predict(self, x: np.ndarray, y: np.ndarray) -> np.ndarray | None:
+    def _cv_predict(
+        self, x: np.ndarray, y: np.ndarray, splits: list[tuple[np.ndarray, np.ndarray]]
+    ) -> np.ndarray | None:
         """Out-of-fold predictions; ``None`` if any training fold lacks a class of ``y``."""
-        folds = contiguous_folds(x.shape[0], self.n_folds)
         rng = np.random.default_rng(self.seed)
         n_classes = np.unique(y).size
         pred = np.empty_like(y)
-        for f in range(self.n_folds):
-            te = folds == f
-            tr = ~te
+        for te, tr in splits:
             if np.unique(y[tr]).size < n_classes:
                 return None
             pred[te] = self._fit_predict(x[tr], y[tr], x[te], rng)
         return pred
 
-    def _run(self, activity: np.ndarray, states: StateSpace, mask: np.ndarray) -> _DecodeOut:
+    def _run(
+        self, activity: np.ndarray, states: StateSpace, mask: np.ndarray, fs: float
+    ) -> _DecodeOut:
         self.check_target(states)
+        exclude = gap_frames(self.fold_gap_s, fs)
         mask = np.asarray(mask, dtype=bool)
         onehot = states.onehot
         n_states = states.n_states
@@ -201,6 +220,8 @@ class DecodeStates(Metric):
         mc = self.min_frames_per_class
 
         if self.mode == "one_vs_rest":
+            splits = list(fold_splits(idx, self.n_folds, exclude))
+            n_train = np.array([tr.sum() for _, tr in splits], dtype=np.int64)
             values = np.full(n_states, np.nan)
             conf = np.full((n_states, 2, 2), np.nan)
             chance = np.full(n_states, 0.5)
@@ -208,7 +229,7 @@ class DecodeStates(Metric):
                 y = oh[:, s].astype(np.int64)
                 if y.sum() < mc or (y.size - y.sum()) < mc:
                     continue
-                pred = self._cv_predict(x, y)
+                pred = self._cv_predict(x, y, splits)
                 if pred is None:
                     continue
                 c = np.zeros((2, 2))
@@ -216,7 +237,7 @@ class DecodeStates(Metric):
                 conf[s] = c
                 values[s] = np.mean(np.diag(c) / c.sum(axis=1))
             overall = np.nanmean(values) if np.isfinite(values).any() else np.nan
-            return _DecodeOut(values, conf, overall, n_frames, chance)
+            return _DecodeOut(values, conf, overall, n_frames, chance, n_train, exclude)
 
         y_all = oh.argmax(axis=1)
         valid = n_frames >= mc
@@ -225,9 +246,12 @@ class DecodeStates(Metric):
         conf = np.full((n_states, n_states), np.nan)
         chance = np.full(n_states, np.nan)
         overall = np.nan
+        n_train = np.zeros(self.n_folds, dtype=np.int64)
         if valid.sum() >= 2:
             xs, ys = x[keep], y_all[keep]
-            pred = self._cv_predict(xs, ys)
+            splits = list(fold_splits(idx[keep], self.n_folds, exclude))
+            n_train = np.array([tr.sum() for _, tr in splits], dtype=np.int64)
+            pred = self._cv_predict(xs, ys, splits)
             if pred is not None:
                 c = np.zeros((n_states, n_states))
                 np.add.at(c, (ys, pred), 1)
@@ -236,22 +260,24 @@ class DecodeStates(Metric):
                 values[ids] = np.diag(c)[ids] / c[ids].sum(axis=1)
                 overall = float(values[ids].mean())
                 chance[ids] = 1.0 / ids.size
-        return _DecodeOut(values, conf, overall, n_frames, chance)
+        return _DecodeOut(values, conf, overall, n_frames, chance, n_train, exclude)
 
     def compute(
         self, activity: np.ndarray, states: StateSpace, mask: np.ndarray, fs: float
     ) -> np.ndarray:
-        return self._run(activity, states, mask).values
+        return self._run(activity, states, mask, fs).values
 
     def extras(
         self, activity: np.ndarray, states: StateSpace, mask: np.ndarray, fs: float
     ) -> dict[str, np.ndarray]:
-        out = self._run(activity, states, mask)
+        out = self._run(activity, states, mask, fs)
         return {
             "confusion": out.confusion,
             "accuracy_overall": np.array([out.overall]),
             "n_frames": out.n_frames,
             "chance": out.chance,
+            "n_train_frames": out.n_train,
+            "fold_exclusion_frames": np.array([out.exclude]),
         }
 
 

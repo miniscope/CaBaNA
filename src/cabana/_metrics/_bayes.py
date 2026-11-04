@@ -21,7 +21,8 @@ McNaughton & Sejnowski 1998 (*J Neurophysiol*), and ``likelihood="empirical"``
 uses the discretised ``P(level | state)`` tables of :mod:`._discretize`.
 
 Folds are contiguous blocks of time (see :func:`.contiguous_folds`); every used
-frame is decoded by a model that never saw it.  Pair with the ``label_shuffle``
+frame is decoded by a model that never saw it.  ``fold_gap_s`` also leaves training
+frames next to each test block out of training (see :func:`.fold_splits`).  Pair with the ``label_shuffle``
 null, which loops over ``compute``; all likelihoods reduce to a few matrix
 products per fold so a call on 200 cells x 24000 frames x 400 states is cheap.
 """
@@ -40,7 +41,7 @@ from .._models import StateSpace
 from .._registry import Metric, register
 from .._results import Tail
 from ._discretize import activity_levels, joint_counts_for, level_edges
-from ._ratemap import contiguous_folds, rate_maps_from_sums, smooth_over_grid
+from ._ratemap import fold_splits, gap_frames, rate_maps_from_sums, smooth_over_grid
 
 _EPS = 1e-12
 
@@ -56,6 +57,8 @@ class _BayesOut(NamedTuple):
     conf_post: np.ndarray
     n_frames: np.ndarray
     labels: np.ndarray
+    n_train: np.ndarray  # (n_folds,) training frames per fold
+    exclude: int  # training frames left out on each side of a test block
 
 
 @register("metric")
@@ -91,6 +94,16 @@ class BayesianDecoder(Metric):
         and the occupancy prior (edge-normalised) before the pseudocount.
     n_folds : int, default 5
         Number of contiguous time blocks used as cross-validation folds (>= 2).
+    fold_gap_s : float, default 0.0
+        Temporal gap (s) between training and test data.  For each fold, training
+        frames within ``fold_gap_s`` plus half the test window of the held-out block
+        are left out of training; test frames are never dropped.  Adding half the
+        window means no test frame's windowed activity reads a training frame, and the
+        activity a test frame reads is at least ``fold_gap_s`` from any training frame.
+        The gap is rounded up to whole frames and measured in recording frames, so
+        masked frames count toward it.  ``0`` keeps the earlier behavior, in which the
+        test window can read activity of training frames next to the test block.  A gap
+        reduces, but does not remove, dependence between training and test data.
     n_trial_blocks : int, default 10
         Gaussian likelihood only: number of contiguous training blocks standing
         in for "trials" when estimating per-(cell, state) mean and s.d.
@@ -146,7 +159,9 @@ class BayesianDecoder(Metric):
     decoded frames correct; ``chance_error`` ``(1,)`` median error of always
     guessing the training fold's most occupied state (NaN without topology);
     ``n_frames`` ``(n_states,)`` masked frames per state (counted before dropping
-    rare states); and
+    rare states); ``n_train_frames`` ``(n_folds,)`` training frames per fold;
+    ``fold_exclusion_frames`` ``(1,)`` training frames left out on each side of a test
+    block; and
     ``posterior_mean_confidence`` ``(1,)`` mean maximum posterior probability.
     """
 
@@ -160,6 +175,8 @@ class BayesianDecoder(Metric):
         "chance_error": (None,),
         "n_frames": ("state",),
         "posterior_mean_confidence": (None,),
+        "n_train_frames": ("fold",),
+        "fold_exclusion_frames": (None,),
     }
     level: ClassVar[Literal["cell", "population"]] = "population"
     default_tail: ClassVar[Tail] = "lower"
@@ -174,6 +191,12 @@ class BayesianDecoder(Metric):
     window_s: float = Field(0.25, ge=0, description="Total width of the test-time boxcar (s).")
     smooth_sigma_bins: float = Field(0.0, ge=0, description="Gaussian map smoothing (grid only).")
     n_folds: int = Field(5, ge=2, description="Number of contiguous time-block CV folds.")
+    fold_gap_s: float = Field(
+        0.0,
+        ge=0,
+        allow_inf_nan=False,
+        description="Gap (s) between training and test frames; half the test window is added.",
+    )
     n_trial_blocks: int = Field(10, ge=1, description="Training blocks standing in for trials.")
     sigma: Literal["per_state", "pooled"] = Field(
         "per_state",
@@ -301,12 +324,15 @@ class BayesianDecoder(Metric):
         decoded = np.full(n_time, -1, dtype=np.int64)
         conf_post = np.full(n_time, np.nan)
         guess = np.full(n_time, -1, dtype=np.int64)
+        # odd window so it is centred; averages over *used* frames only, so masked,
+        # unlabelled and dropped-state frames never leak into a test frame's features
+        w = 1 if self.window_s <= 0 else 2 * int(round(self.window_s * fs / 2)) + 1
+        # with a gap, also drop the w // 2 training frames a test window could read
+        exclude = gap_frames(self.fold_gap_s, fs) + (w // 2 if self.fold_gap_s > 0 else 0)
+        n_train = np.zeros(self.n_folds, dtype=np.int64)
         if valid.sum() >= 2 and idx.size >= self.n_folds:
             clean = np.nan_to_num(act)
             xb = (clean > 0).astype(np.float64) if self.binarize else clean
-            # odd window so it is centred; averages over *used* frames only, so masked,
-            # unlabelled and dropped-state frames never leak into a test frame's features
-            w = 1 if self.window_s <= 0 else 2 * int(round(self.window_s * fs / 2)) + 1
             usedf = used.astype(np.float64)
             if w > 1:
                 m_num = uniform_filter1d(xb * usedf, size=w, axis=1, mode="constant")
@@ -319,9 +345,8 @@ class BayesianDecoder(Metric):
             k_all, n_all = m_num[:, idx] * w, m_den[idx] * w
             oh_all = np.zeros((idx.size, n_states))
             oh_all[np.arange(idx.size), y] = 1.0
-            folds = contiguous_folds(idx.size, self.n_folds)
-            for f in range(self.n_folds):
-                te, tr = folds == f, folds != f
+            for f, (te, tr) in enumerate(fold_splits(idx, self.n_folds, exclude)):
+                n_train[f] = tr.sum()
                 oh_tr = oh_all[tr]
                 occ = oh_tr.sum(axis=0)
                 cand = occ > 0
@@ -376,7 +401,9 @@ class BayesianDecoder(Metric):
             with np.errstate(invalid="ignore", divide="ignore"):
                 values[ids] = np.diag(c)[ids] / c[ids].sum(axis=1)
             values[ids] = np.where(c[ids].sum(axis=1) > 0, values[ids], np.nan)
-        return _BayesOut(values, conf, decoded, error, err_guess, conf_post, n_frames, lab)
+        return _BayesOut(
+            values, conf, decoded, error, err_guess, conf_post, n_frames, lab, n_train, exclude
+        )
 
     def compute(self, activity, states, mask, fs):
         return self._run(activity, states, mask, fs).values
@@ -402,6 +429,8 @@ class BayesianDecoder(Metric):
             "chance_error": np.array([chance]),
             "n_frames": n_frames,
             "posterior_mean_confidence": np.array([pm]),
+            "n_train_frames": out.n_train,
+            "fold_exclusion_frames": np.array([out.exclude]),
         }
 
 
