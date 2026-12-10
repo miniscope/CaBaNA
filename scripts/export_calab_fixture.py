@@ -13,6 +13,7 @@ framework change the port should follow, and commit it in CaLab with the framewo
 from __future__ import annotations
 
 import json
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -130,7 +131,10 @@ def main(out: Path) -> None:
             stability_case("40 Hz, odd counted frames", 2, 301, 40.0, 6, 4, odd=True),
         ],
     }
-    out.write_text(json.dumps(fixture, indent=1) + "\n")
+    text = json.dumps(fixture, indent=1)
+    # Arrays of numbers on one line each, so the file stays short and its diffs readable.
+    text = re.sub(r"\[[^\[\]{}\"]*\]", lambda m: re.sub(r"\s+", "", m.group()), text)
+    out.write_text(text + "\n")
 
 
 if __name__ == "__main__":
