@@ -20,10 +20,10 @@ _MEM_BUDGET = 1_500_000_000  # bytes of per-shift scratch across worker threads
 
 
 def _auroc_from_rank_sums(
-    r1: np.ndarray, n1: np.ndarray, n0: np.ndarray, min_frames: int
+    r1: np.ndarray, n1: np.ndarray, n0: np.ndarray, min_count: float
 ) -> np.ndarray:
-    """``r1`` (..., n_cells, n_states); ``n1``/``n0`` (n_states,)."""
-    ok = (n1 >= min_frames) & (n0 >= min_frames)
+    """``r1`` (..., n_cells, n_states); ``n1``/``n0`` (n_states,); NaN below ``min_count`` frames."""
+    ok = (n1 >= min_count) & (n0 >= min_count)
     with np.errstate(invalid="ignore", divide="ignore"):
         auc = (r1 - n1 * (n1 + 1) / 2.0) / (n1 * n0)
     return np.where(ok, auc, np.nan)
@@ -90,9 +90,12 @@ class AUROC(Metric):
 
     Parameters
     ----------
-    min_frames : int, default 20
-        A state needs at least this many masked frames both in and out of it;
-        otherwise its AUROC is NaN.
+    min_s : float, default 1.0
+        A state needs at least this many seconds of masked frames both in and
+        out of it (``n >= min_s * fs``); otherwise its AUROC is NaN.  Seconds,
+        so the minimum does not depend on the frame rate.
+    min_frames : int or None, default None
+        When set, a frame count that replaces ``min_s``.
 
     Returns
     -------
@@ -121,9 +124,15 @@ class AUROC(Metric):
     default_tail: ClassVar[Tail] = "two"
     default_plots: ClassVar[tuple[str, ...]] = ("tuning_heatmap", "shuffle_distribution")
 
-    min_frames: int = Field(
-        20, ge=1, description="Minimum masked frames in and out of a state; otherwise NaN."
+    min_s: float = Field(
+        1.0, gt=0, description="Minimum masked seconds in and out of a state; otherwise NaN."
     )
+    min_frames: int | None = Field(
+        None, ge=1, description="Minimum masked frames instead of min_s, when set."
+    )
+
+    def _min_count(self, fs: float) -> float:
+        return self.min_frames if self.min_frames is not None else self.min_s * fs
 
     def _counts(self, states: StateSpace, mask: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
         m = states.onehot[mask].astype(np.float64)
@@ -139,7 +148,7 @@ class AUROC(Metric):
         ranks = rankdata(x, axis=1)
         n1 = m.sum(axis=0)
         n0 = mask.sum() - n1
-        return _auroc_from_rank_sums(ranks @ m, n1, n0, self.min_frames)
+        return _auroc_from_rank_sums(ranks @ m, n1, n0, self._min_count(fs))
 
     def compute_shifted(
         self,
@@ -168,7 +177,7 @@ class AUROC(Metric):
             r1 = shifted_sums(ranks, states.masked(mask), shifts)
         else:
             r1 = _masked_shifted_rank_sums(x, states.onehot[mask], mask, shifts)
-        auc = _auroc_from_rank_sums(r1, n1, n0, self.min_frames)
+        auc = _auroc_from_rank_sums(r1, n1, n0, self._min_count(fs))
         # Non-finite activity: ``compute`` returns NaN for a cell whose masked values
         # contain NaN/inf, so the null must too (the dense-rank fast path would rank
         # NaN highest).  Only cells with any non-finite sample need the per-shift check.
