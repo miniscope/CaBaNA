@@ -6,8 +6,9 @@ Usage (repo root)::
 
 The framework is the reference for CaBaNA's methods; CaLab's Rust port checks itself against this
 file (``crates/cabana/tests/framework_parity.rs``). It holds the framework defaults the port mirrors
-(place, auROC and PETH), seeded cases of split-half stability, of autocorrelation times and of
-the max-statistic correction, each with the framework's outputs. Regenerate it after a
+(place, auROC and PETH), seeded cases of split-half stability, of autocorrelation times, of the
+max-statistic correction, of smoothed rate maps, of held-out smoothing scores and of the place-field
+ratio, each with the framework's outputs. Regenerate it after a
 framework change the port should follow, and commit it in CaLab with the framework commit it names.
 """
 
@@ -22,8 +23,10 @@ from pathlib import Path
 import numpy as np
 import yaml
 
-from cabana import AUROC, PETH, InformationContent, SplitHalfStability
-from cabana._models import StateSpace
+from cabana import AUROC, PETH, InformationContent, PlaceFields, Session, SplitHalfStability
+from cabana._kernels import rate_map
+from cabana._models import GridTopology, StateSpace
+from cabana._selectors import DEFAULT_CANDIDATES_BINS, AutoSmoothSigma, heldout_smoothing_scores
 from cabana._selectors_null import (
     AutoNullTimescale,
     _rows_taus,
@@ -35,18 +38,29 @@ from cabana._shuffle import _max_stat_p, _p_values
 ROOT = Path(__file__).resolve().parent.parent
 
 
-def grid_states(labels: np.ndarray, nx: int, ny: int) -> StateSpace:
-    """One state per bin, bin = ix + iy * nx; label -1 is no bin."""
+def grid_states(labels: np.ndarray, nx: int, ny: int, topology: bool = False) -> StateSpace:
+    """One state per bin, bin = ix + iy * nx; label -1 is no bin. With ``topology``, a grid of
+    1-unit bins (shape ``(ny, nx)``, so the flat index is ``ix + iy * nx``)."""
     n = nx * ny
     onehot = np.zeros((labels.size, n), dtype=bool)
     ok = labels >= 0
     onehot[np.flatnonzero(ok), labels[ok]] = True
+    kw: dict = {"kind": "categorical"}
+    if topology:
+        kw = {
+            "kind": "grid",
+            "topology": GridTopology(
+                shape=(ny, nx),
+                edges=[np.arange(ny + 1.0), np.arange(nx + 1.0)],
+                axis_names=["y", "x"],
+            ),
+        }
     return StateSpace(
         name="position",
         onehot=onehot,
         state_names=[str(i) for i in range(n)],
-        kind="categorical",
         exclusive=True,
+        **kw,
     )
 
 
@@ -196,6 +210,73 @@ def max_stat_cases() -> list[dict]:
     return out
 
 
+def rate_map_cases() -> list[dict]:
+    """Seeded sums and occupancy on a 7 x 5 grid, some bins below the minimum occupancy."""
+    rng = np.random.default_rng(5)
+    nx, ny, fs, min_occ = 7, 5, 20.0, 0.15  # 3 frames
+    occ = rng.integers(0, 8, nx * ny).astype(float)
+    sums = rng.exponential(1.0, (2, nx * ny)) * occ
+    out = []
+    for sigma in (0.0, 0.5, 1.0, 1.5, 3.0):
+        rate, _ = rate_map(sums, occ, fs, min_occ, (ny, nx), sigma)
+        out.append({"sigma_bins": sigma, "rate": [nan_to_none(r) for r in rate]})
+    return {
+        "nx": nx,
+        "ny": ny,
+        "fs_hz": fs,
+        "min_occupancy_s": min_occ,
+        "occupancy_frames": occ.astype(int).tolist(),
+        "sums": [row.tolist() for row in sums],
+        "maps": out,
+    }
+
+
+def place_session_case() -> dict:
+    """A walk with place, field and untuned cells: held-out smoothing scores and field ratios."""
+    rng = np.random.default_rng(6)
+    nx, ny, fs, n = 8, 6, 20.0, 3000
+    labels = walk(rng, n, nx, ny)
+    moving = np.ones(n, dtype=bool)
+    for start in rng.choice(n - 40, size=8, replace=False):
+        moving[start : start + int(rng.integers(5, 40))] = False
+    ix, iy = labels % nx, labels // nx
+    bump = lambda cx, cy, w: np.exp(-((ix - cx) ** 2 + (iy - cy) ** 2) / (2 * w * w))  # noqa: E731
+    rates = np.stack([0.4 * bump(2, 2, 1.0), 0.4 * bump(6, 4, 2.0), np.full(n, 0.05)])
+    activity = rng.exponential(1.0, rates.shape) * (rng.random(rates.shape) < rates)
+    states = grid_states(labels, nx, ny, topology=True)
+    session = Session(
+        activity=activity, t=np.arange(n) / fs, fs=fs, states={"position": states},
+        masks={"moving": moving},
+    )  # fmt: skip
+    mean, se = heldout_smoothing_scores(
+        session, "position", list(DEFAULT_CANDIDATES_BINS), mask=moving, min_occupancy_s=0.05
+    )
+    best = int(np.argmax(mean))
+    pick = int(np.flatnonzero(mean >= mean[best] - se[best]).min())  # AutoSmoothSigma's one-SE rule
+    assert AutoSmoothSigma().n_folds == 5 and AutoSmoothSigma().one_se
+    fields = {
+        str(sigma): nan_to_none(
+            PlaceFields(smooth_sigma_bins=sigma).compute(activity, states, moving, fs)
+        )
+        for sigma in (0.0, 1.0)
+    }
+    return {
+        "nx": nx,
+        "ny": ny,
+        "fs_hz": fs,
+        "labels": labels.tolist(),
+        "moving": moving.astype(int).tolist(),
+        "activity": [row.tolist() for row in activity],
+        "candidates_bins": list(DEFAULT_CANDIDATES_BINS),
+        "heldout_mean": mean.tolist(),
+        "heldout_se": se.tolist(),
+        "pick": pick,
+        "field_min_occupancy_s": PlaceFields().min_occupancy_s,
+        "min_field_bins": PlaceFields().min_field_bins,
+        "field_ratio": fields,
+    }
+
+
 def main(out: Path) -> None:
     stability, peth, auto = SplitHalfStability(), PETH(), AutoNullTimescale()
     commit = subprocess.run(
@@ -228,10 +309,14 @@ def main(out: Path) -> None:
             "null.min_shift_floor_s": auto.min_shift_floor_s,
             "null.min_shift_max_fraction": auto.max_fraction,
             "place.correction": recipe_correction("place_cell"),
+            "place.field_threshold": PlaceFields().threshold,
+            "place.field_min_occupancy_s": PlaceFields().min_occupancy_s,
             "auroc.correction": recipe_correction("social"),
         },
         "autocorrelation": autocorrelation_cases(),
         "max_stat": max_stat_cases(),
+        "rate_maps": rate_map_cases(),
+        "place_session": place_session_case(),
         "stability": [
             # min_occupancy_s 0.05 s at 10 Hz is one frame: every visited bin counts.
             stability_case("10 Hz, even counted frames", 1, 240, 10.0, 3, 2, odd=False),
