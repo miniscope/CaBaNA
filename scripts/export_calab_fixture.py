@@ -6,7 +6,7 @@ Usage (repo root)::
 
 The framework is the reference for CaBaNA's methods; CaLab's Rust port checks itself against this
 file (``crates/cabana/tests/framework_parity.rs``). It holds the framework defaults the port mirrors
-and seeded cases of split-half stability with the framework's outputs. Regenerate it after a
+(place, auROC and PETH) and seeded cases of split-half stability with the framework's outputs. Regenerate it after a
 framework change the port should follow, and commit it in CaLab with the framework commit it names.
 """
 
@@ -19,7 +19,7 @@ from pathlib import Path
 
 import numpy as np
 
-from cabana import InformationContent, SplitHalfStability
+from cabana import AUROC, PETH, InformationContent, SplitHalfStability
 from cabana._models import StateSpace
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -95,7 +95,7 @@ def stability_case(
 
 
 def main(out: Path) -> None:
-    stability = SplitHalfStability()
+    stability, peth = SplitHalfStability(), PETH()
     commit = subprocess.run(
         ["git", "rev-parse", "HEAD"], cwd=ROOT, capture_output=True, text=True, check=True
     ).stdout.strip()
@@ -112,6 +112,16 @@ def main(out: Path) -> None:
             "place.stability_split": (
                 "first_second_half" if stability.n_blocks == 2 else "interleaved"
             ),
+            "auroc.min_group_s": AUROC().min_s,
+            "peth.pre_s": peth.pre_s,
+            "peth.post_s": peth.post_s,
+            "peth.baseline_start_s": peth.baseline_s[0],
+            "peth.baseline_end_s": peth.baseline_s[1],
+            "peth.response_start_s": peth.response_s[0],
+            "peth.response_end_s": peth.response_s[1],
+            "peth.min_events": peth.min_events,
+            "peth.min_epoch_s": peth.min_duration_s,
+            "peth.min_gap_s": peth.min_gap_s,
         },
         "stability": [
             # min_occupancy_s 0.05 s at 10 Hz is one frame: every visited bin counts.
