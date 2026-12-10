@@ -6,7 +6,8 @@ Usage (repo root)::
 
 The framework is the reference for CaBaNA's methods; CaLab's Rust port checks itself against this
 file (``crates/cabana/tests/framework_parity.rs``). It holds the framework defaults the port mirrors
-(place, auROC and PETH) and seeded cases of split-half stability with the framework's outputs. Regenerate it after a
+(place, auROC and PETH), seeded cases of split-half stability, of autocorrelation times and of
+the max-statistic correction, each with the framework's outputs. Regenerate it after a
 framework change the port should follow, and commit it in CaLab with the framework commit it names.
 """
 
@@ -19,9 +20,17 @@ import sys
 from pathlib import Path
 
 import numpy as np
+import yaml
 
 from cabana import AUROC, PETH, InformationContent, SplitHalfStability
 from cabana._models import StateSpace
+from cabana._selectors_null import (
+    AutoNullTimescale,
+    _rows_taus,
+    autocorrelation_time,
+    state_autocorrelation_time,
+)
+from cabana._shuffle import _max_stat_p, _p_values
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -95,8 +104,100 @@ def stability_case(
     }
 
 
+def recipe_correction(name: str) -> str:
+    """The correction of a recipe's first analysis, under the port's names."""
+    rec = yaml.safe_load((ROOT / "src/cabana/recipes" / f"{name}.yaml").read_text())
+    c = rec["pipeline"]["analyses"][0]["shuffle"]["correction"]
+    return {"none": "none", "max_stat": "max_stat", "bh": "benjamini_hochberg"}[c]
+
+
+def ar1(rng: np.random.Generator, n: int, rho: float) -> np.ndarray:
+    x = np.empty(n)
+    x[0] = rng.standard_normal()
+    for t in range(1, n):
+        x[t] = rho * x[t - 1] + rng.standard_normal()
+    return x
+
+
+def bouts(rng: np.random.Generator, n: int, mean_len: int) -> np.ndarray:
+    """A 0/1 series of bouts about ``mean_len`` frames long, on about a third of the time."""
+    x = np.zeros(n, dtype=bool)
+    t = int(rng.integers(0, mean_len))
+    while t < n:
+        length = int(rng.integers(mean_len // 2, 3 * mean_len // 2 + 1))
+        x[t : t + length] = True
+        t += length + int(rng.integers(mean_len, 3 * mean_len))
+    return x
+
+
+def autocorrelation_cases() -> dict:
+    """Seeded series, some with masked frames, and the framework's autocorrelation times."""
+    rng = np.random.default_rng(3)
+    fs, n = 20.0, 1200
+    mask = np.ones(n, dtype=bool)
+    for start in rng.choice(n - 40, size=6, replace=False):
+        mask[start : start + int(rng.integers(5, 40))] = False
+    events = rng.exponential(1.0, (5, n)) * (rng.random((5, n)) < 0.05)
+    cases = []
+    for name, x, m in [
+        ("AR(1) rho 0.9", ar1(rng, n, 0.9), None),
+        ("AR(1) rho 0.98, masked", ar1(rng, n, 0.98), mask),
+        ("sparse events", events[0], None),
+        ("slow sine", np.sin(np.arange(n) / 400.0), None),
+    ]:
+        cases.append(
+            {
+                "name": name,
+                "fs_hz": fs,
+                "x": x.tolist(),
+                "valid": (np.ones(n, bool) if m is None else m).astype(int).tolist(),
+                "tau_s": autocorrelation_time(x, fs, mask=m, max_lag_s=60.0),
+            }
+        )
+    states = np.stack([bouts(rng, n, 30), bouts(rng, n, 80), np.zeros(n, bool)], axis=1)
+    neural = np.vstack([events, ar1(rng, n, 0.95)[None]])
+    taus = _rows_taus(neural, np.broadcast_to(mask, neural.shape), fs, 60.0)
+    return {
+        "series": cases,
+        "states": {
+            "fs_hz": fs,
+            "member": [row.astype(int).tolist() for row in states.T],
+            "valid": mask.astype(int).tolist(),
+            "tau_s": state_autocorrelation_time(states, fs, mask, 60.0),
+        },
+        "neural": {
+            "fs_hz": fs,
+            "activity": [row.tolist() for row in neural],
+            "valid": mask.astype(int).tolist(),
+            "tau_s": float(np.median(taus[np.isfinite(taus)])),
+        },
+    }
+
+
+def max_stat_cases() -> list[dict]:
+    """Seeded nulls of cells x behaviours, one tuned cell, and the framework's adjusted p."""
+    rng = np.random.default_rng(4)
+    out = []
+    for tail, n_shuf in [("upper", 99), ("two", 199)]:
+        null = rng.standard_normal((n_shuf, 6, 3))
+        null[: n_shuf // 4, 5, 2] = np.nan  # a behaviour undefined on some shuffles
+        observed = rng.standard_normal((6, 3))
+        observed[0, 1] = 3.0  # a responsive cell
+        observed[4, 0] = np.nan  # a behaviour with no observed value
+        p = _p_values(observed, null, tail)
+        out.append(
+            {
+                "tail": tail,
+                "null": [[nan_to_none(null[:, c, j]) for j in range(3)] for c in range(6)],
+                "p": [nan_to_none(p[c]) for c in range(6)],
+                "p_adj": [nan_to_none(row) for row in _max_stat_p(observed, null, tail, p)],
+            }
+        )
+    return out
+
+
 def main(out: Path) -> None:
-    stability, peth = SplitHalfStability(), PETH()
+    stability, peth, auto = SplitHalfStability(), PETH(), AutoNullTimescale()
     commit = subprocess.run(
         ["git", "rev-parse", "HEAD"], cwd=ROOT, capture_output=True, text=True, check=True
     ).stdout.strip()
@@ -123,7 +224,14 @@ def main(out: Path) -> None:
             "peth.min_events": peth.min_events,
             "peth.min_epoch_s": peth.min_duration_s,
             "peth.min_gap_s": peth.min_gap_s,
+            "null.min_shift_multiple": auto.multiple,
+            "null.min_shift_floor_s": auto.min_shift_floor_s,
+            "null.min_shift_max_fraction": auto.max_fraction,
+            "place.correction": recipe_correction("place_cell"),
+            "auroc.correction": recipe_correction("social"),
         },
+        "autocorrelation": autocorrelation_cases(),
+        "max_stat": max_stat_cases(),
         "stability": [
             # min_occupancy_s 0.05 s at 10 Hz is one frame: every visited bin counts.
             stability_case("10 Hz, even counted frames", 1, 240, 10.0, 3, 2, odd=False),
