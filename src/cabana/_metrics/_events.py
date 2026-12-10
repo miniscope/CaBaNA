@@ -125,26 +125,25 @@ class PETH(Metric):
 
     Parameters
     ----------
-    pre_s, post_s : float, default 5.0 and 5.0
+    pre_s, post_s : float, default 4.0 and 4.0
         Seconds of the window before and after each onset (``pre_s >= 0``,
         ``post_s > 0``); window frames are ``[onset - pre, onset + post)``.
-    baseline_s : (float, float), default (-5.0, -2.0)
+    baseline_s : (float, float), default (-4.0, -1.0)
         Baseline interval in seconds relative to onset (half-open); must lie
         within ``[-pre_s, post_s]``.
-    response_s : (float, float), default (0.0, 2.0)
+    response_s : (float, float), default (0.0, 1.5)
         Response interval in seconds relative to onset (half-open); must lie
         within ``[-pre_s, post_s]``.
     bin_s : float | None, default None
         Bin width in seconds used to average the ``peth`` / ``peth_sem`` extras
         along time; ``None`` keeps one bin per frame.  Does not affect the tested
         statistic.
-    min_duration_s : float, default 0.0
+    min_duration_s : float, default 1.5
         Drop bouts shorter than this (seconds) before taking onsets.
-    min_gap_s : float, default 0.0
+    min_gap_s : float, default 1.0
         Drop onsets closer than this (seconds) to the end of the previous bout of
-        the same state, so events are well separated.  The defaults (no duration
-        or gap filter) are *not* what the demo uses: its ``1.5 s`` / ``1 s``
-        values are chosen explicitly for the simulated bouts.
+        the same state, so events are well separated.  ``0`` for both keeps every
+        bout.
     min_events : int, default 3
         States with fewer valid events are NaN.
     baseline_subtract : bool, default True
@@ -212,20 +211,20 @@ class PETH(Metric):
     default_tail: ClassVar[Tail] = "two"
     default_plots: ClassVar[tuple[str, ...]] = ("peth", "event_raster")
 
-    pre_s: float = Field(5.0, ge=0, description="Seconds before onset in each window.")
-    post_s: float = Field(5.0, gt=0, description="Seconds after onset in each window.")
+    pre_s: float = Field(4.0, ge=0, description="Seconds before onset in each window.")
+    post_s: float = Field(4.0, gt=0, description="Seconds after onset in each window.")
     baseline_s: tuple[float, float] = Field(
-        (-5.0, -2.0), description="Baseline interval (s, relative to onset); inside the window."
+        (-4.0, -1.0), description="Baseline interval (s, relative to onset); inside the window."
     )
     response_s: tuple[float, float] = Field(
-        (0.0, 2.0), description="Response interval (s, relative to onset); inside the window."
+        (0.0, 1.5), description="Response interval (s, relative to onset); inside the window."
     )
     bin_s: float | None = Field(
         None, gt=0, description="Bin width (s) for the peth extras; None = one bin per frame."
     )
-    min_duration_s: float = Field(0.0, ge=0, description="Minimum bout duration (s) to keep.")
+    min_duration_s: float = Field(1.5, ge=0, description="Minimum bout duration (s) to keep.")
     min_gap_s: float = Field(
-        0.0, ge=0, description="Minimum gap (s) since the previous bout of the same state."
+        1.0, ge=0, description="Minimum gap (s) since the previous bout of the same state."
     )
     min_events: int = Field(3, ge=1, description="States with fewer valid events are NaN.")
     baseline_subtract: bool = Field(

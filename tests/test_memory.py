@@ -43,8 +43,23 @@ NULLS = [
 ]
 
 
+# PETH with its defaults before 2026-12-10: under the current ones (4 s windows, 1.5 s / 1 s bout
+# filters) a null value of this session ties the observed one exactly, and chunked and full runs
+# then settle that tie by round-off.
+PARAMS = {
+    "peth": {
+        "pre_s": 5.0,
+        "post_s": 5.0,
+        "baseline_s": (-5.0, -2.0),
+        "response_s": (0.0, 2.0),
+        "min_duration_s": 0.0,
+        "min_gap_s": 0.0,
+    }
+}
+
+
 def _setup(session, metric_name):
-    m = build("metric", {"name": metric_name})
+    m = build("metric", {"name": metric_name, **PARAMS.get(metric_name, {})})
     target, tname = _resolve_target(m, session, None)
     m.configure(session, tname)
     return m, target, _mask_for(target, session.n_time)

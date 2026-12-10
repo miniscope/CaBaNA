@@ -142,7 +142,15 @@ def test_peth_shifted_equals_loop_with_mask():
     st = _states(oh)
     x = rng.random((6, n))
     mask = rng.random(n) < 0.8
-    m = PETH(pre_s=2.0, post_s=2.5, baseline_s=(-2.0, -0.5), response_s=(0.0, 1.5), min_events=3)
+    m = PETH(
+        pre_s=2.0,
+        post_s=2.5,
+        baseline_s=(-2.0, -0.5),
+        response_s=(0.0, 1.5),
+        min_events=3,
+        min_duration_s=0.0,  # the synthetic bouts are short: keep them all
+        min_gap_s=0.0,
+    )
     shifts = np.array([0, 3, 77, 311, 599])
     fast = m.compute_shifted(x, st, mask, FS, shifts)
     slow = np.stack([m.compute(np.roll(x, k, axis=1), st, mask, FS) for k in shifts])
@@ -330,7 +338,16 @@ def _band_data(n=3000, onset_lag=5, seed=0):
     return x, _states(oh)
 
 
-BAND = dict(pre_s=2.0, post_s=3.0, baseline_s=(-2.0, 0.0), response_s=(0.0, 2.0), min_shift_s=10.0)
+# Bout filters off: the synthetic bouts are short.
+BAND = dict(
+    pre_s=2.0,
+    post_s=3.0,
+    baseline_s=(-2.0, 0.0),
+    response_s=(0.0, 2.0),
+    min_shift_s=10.0,
+    min_duration_s=0.0,
+    min_gap_s=0.0,
+)
 
 
 def test_null_band_extras_shapes_and_latency():
