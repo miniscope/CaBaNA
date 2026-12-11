@@ -25,6 +25,8 @@ import yaml
 
 from cabana import AUROC, PETH, InformationContent, PlaceFields, Session, SplitHalfStability
 from cabana._kernels import rate_map
+from cabana._metrics._events import event_onsets
+from cabana._nulls import draw_shifts
 from cabana._models import GridTopology, StateSpace
 from cabana._selectors import DEFAULT_CANDIDATES_BINS, AutoSmoothSigma, heldout_smoothing_scores
 from cabana._selectors_null import (
@@ -142,6 +144,80 @@ def bouts(rng: np.random.Generator, n: int, mean_len: int) -> np.ndarray:
         x[t : t + length] = True
         t += length + int(rng.integers(mean_len, 3 * mean_len))
     return x
+
+
+def event_onset_cases() -> list[dict]:
+    """Seeded 0/1 labels at 10 Hz and the onset frames the framework's PETH keeps under its
+    duration and gap rules. The first frame is off, so every run has an observed onset."""
+    rng = np.random.default_rng(13)
+    fs, out = 10.0, []
+    for min_duration_s, min_gap_s in [(1.5, 1.0), (0.5, 2.0), (1.0, 0.0)]:
+        on = bouts(rng, 600, 12)
+        on[0] = False
+        states = StateSpace(
+            name="label",
+            onehot=on[:, None],
+            state_names=["on"],
+            exclusive=False,
+            kind="categorical",
+        )
+        mask = np.ones(on.size, dtype=bool)
+        kept = event_onsets(states, mask, fs, min_duration_s=min_duration_s, min_gap_s=min_gap_s)
+        out.append(
+            {
+                "fs_hz": fs,
+                "min_epoch_s": min_duration_s,
+                "min_gap_s": min_gap_s,
+                "on": on.astype(int).tolist(),
+                "onsets": kept[0].tolist(),
+            }
+        )
+    return out
+
+
+def peth_band_case() -> dict:
+    """Irregular onsets, a responding, an inhibited and an untuned cell: the studentized
+    response and its shifted values, and the simultaneous band's threshold and latency."""
+    rng = np.random.default_rng(17)
+    n, fs = 2400, 10.0
+    onsets = np.cumsum(rng.integers(70, 130, size=40)) + 50
+    onsets = onsets[onsets < n - 60]
+    on = np.zeros(n, dtype=bool)
+    for o in onsets:
+        on[o : o + 20] = True
+    states = StateSpace(
+        name="label",
+        onehot=on[:, None],
+        state_names=["on"],
+        exclusive=False,
+        kind="categorical",
+    )
+    activity = rng.normal(size=(3, n))
+    for o in onsets:
+        activity[0, o + 3 : o + 15] += 1.0
+        activity[1, o + 5 : o + 12] -= 0.8
+    # Three decimals keep the file small; the framework computes on the values written.
+    activity = activity.round(3)
+    mask = np.ones(n, dtype=bool)
+    peth = PETH(statistic="studentized", null_band=True, band="simultaneous", bin_s=0.1)
+    kept = peth.valid_onsets(states, mask, fs)[0]
+    # The band's shifts, drawn as PETH._band draws them.
+    shifts = draw_shifts(
+        n, peth.n_null, int(round(peth.min_shift_s * fs)), np.random.default_rng(peth.null_seed)
+    )
+    extras = peth.extras(activity, states, mask, fs)
+    return {
+        "fs_hz": fs,
+        "bin_s": peth.bin_s,
+        "latency_hold_s": peth.latency_hold_s,
+        "activity": activity.tolist(),
+        "onsets": kept.tolist(),
+        "shifts": shifts.tolist(),
+        "t": peth.compute(activity, states, mask, fs)[:, 0].tolist(),
+        "null_t": peth.compute_shifted(activity, states, mask, fs, shifts)[:, :, 0].T.tolist(),
+        "sim_threshold": extras["peth_sim_threshold"][:, 0].tolist(),
+        "latency_s": nan_to_none(extras["latency_s"][:, 0]),
+    }
 
 
 def autocorrelation_cases() -> dict:
@@ -315,6 +391,8 @@ def main(out: Path) -> None:
         },
         "autocorrelation": autocorrelation_cases(),
         "max_stat": max_stat_cases(),
+        "event_onsets": event_onset_cases(),
+        "peth_band": peth_band_case(),
         "rate_maps": rate_map_cases(),
         "place_session": place_session_case(),
         "stability": [
