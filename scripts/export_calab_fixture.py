@@ -26,7 +26,7 @@ import yaml
 from cabana import AUROC, PETH, InformationContent, PlaceFields, Session, SplitHalfStability
 from cabana._kernels import rate_map
 from cabana._metrics._events import event_onsets
-from cabana._nulls import CovariateMatchedShift, draw_shifts
+from cabana._nulls import CovariateMatchedShift, _dilate, _free_starts, draw_shifts
 from cabana._models import GridTopology, StateSpace
 from cabana._selectors import DEFAULT_CANDIDATES_BINS, AutoSmoothSigma, heldout_smoothing_scores
 from cabana._selectors_null import (
@@ -241,6 +241,28 @@ def speed_balance_case() -> dict:
     return out
 
 
+def free_onset_cases() -> list:
+    """Occupied and scored frames, a gap and a bout length: the onsets bout_shuffle chooses
+    from (``_free_starts`` of the scored frames outside ``_dilate`` of the occupied ones)."""
+    rng = np.random.default_rng(29)
+    out = []
+    for n, gap, length in [(60, 0, 3), (60, 2, 4), (200, 5, 12), (200, 0, 1), (40, 3, 30)]:
+        occupied = rng.random(n) < 0.08
+        scored = rng.random(n) < 0.9
+        free = ~_dilate(occupied, gap) & scored
+        out.append(
+            {
+                "occupied": occupied.astype(int).tolist(),
+                "scored": scored.astype(int).tolist(),
+                "gap": gap,
+                "length": length,
+                "dilated": _dilate(occupied, gap).astype(int).tolist(),
+                "starts": _free_starts(free, length).tolist(),
+            }
+        )
+    return out
+
+
 def autocorrelation_cases() -> dict:
     """Seeded series, some with masked frames, and the framework's autocorrelation times."""
     rng = np.random.default_rng(3)
@@ -415,6 +437,7 @@ def main(out: Path) -> None:
         "event_onsets": event_onset_cases(),
         "peth_band": peth_band_case(),
         "speed_balance": speed_balance_case(),
+        "free_onsets": free_onset_cases(),
         "rate_maps": rate_map_cases(),
         "place_session": place_session_case(),
         "stability": [
