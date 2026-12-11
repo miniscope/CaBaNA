@@ -26,7 +26,7 @@ import yaml
 from cabana import AUROC, PETH, InformationContent, PlaceFields, Session, SplitHalfStability
 from cabana._kernels import rate_map
 from cabana._metrics._events import event_onsets
-from cabana._nulls import draw_shifts
+from cabana._nulls import CovariateMatchedShift, draw_shifts
 from cabana._models import GridTopology, StateSpace
 from cabana._selectors import DEFAULT_CANDIDATES_BINS, AutoSmoothSigma, heldout_smoothing_scores
 from cabana._selectors_null import (
@@ -220,6 +220,27 @@ def peth_band_case() -> dict:
     }
 
 
+def speed_balance_case() -> dict:
+    """A seeded speed, three behaviors and candidate shifts: the framework's balance of each
+    shift and behavior under both statistics (covariate_matched_shift's ``_stat_matrix``)."""
+    rng = np.random.default_rng(23)
+    n = 1500
+    speed = np.abs(ar1(rng, n, 0.98) * 5 + 4).round(3)
+    behaviors = [bouts(rng, n, 30) for _ in range(3)]
+    behaviors[0] &= speed > 5  # a behavior done at speed
+    groups = [np.flatnonzero(b) for b in behaviors]
+    shifts = rng.integers(20, n - 20, size=40)
+    out = {
+        "speed": speed.tolist(),
+        "groups": [g.tolist() for g in groups],
+        "shifts": shifts.tolist(),
+    }
+    for statistic in ("mean", "ks"):
+        null = CovariateMatchedShift(statistic=statistic)
+        out[statistic] = null._stat_matrix(speed, groups, shifts).tolist()
+    return out
+
+
 def autocorrelation_cases() -> dict:
     """Seeded series, some with masked frames, and the framework's autocorrelation times."""
     rng = np.random.default_rng(3)
@@ -393,6 +414,7 @@ def main(out: Path) -> None:
         "max_stat": max_stat_cases(),
         "event_onsets": event_onset_cases(),
         "peth_band": peth_band_case(),
+        "speed_balance": speed_balance_case(),
         "rate_maps": rate_map_cases(),
         "place_session": place_session_case(),
         "stability": [
