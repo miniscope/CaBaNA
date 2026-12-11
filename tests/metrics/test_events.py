@@ -387,3 +387,32 @@ def test_null_band_matches_explicit_shift_and_is_deterministic():
     ref = np.stack([base.extras(np.roll(x, int(k), axis=1), st, mask, FS)["peth"] for k in shifts])
     np.testing.assert_allclose(a["peth_null_mean"], ref.mean(axis=0), atol=1e-10)
     np.testing.assert_allclose(a["peth_null_hi"], np.percentile(ref, 97.5, axis=0), atol=1e-10)
+
+
+def test_peth_studentized_is_mean_over_its_standard_error_and_rolls():
+    rng = np.random.default_rng(3)
+    n = 600
+    oh = np.zeros((n, 1), bool)
+    for o in (40, 130, 220, 310, 400, 490):
+        oh[o : o + 20, 0] = True
+    st, x, mask = _states(oh), rng.random((3, n)), np.ones(n, bool)
+    m = PETH(**SMALL, min_duration_s=0.0, min_gap_s=0.0, statistic="studentized")
+    ons = m.valid_onsets(st, mask, FS)[0]
+    d = np.stack([x[:, o : o + 20].mean(1) - x[:, o - 20 : o].mean(1) for o in ons], axis=1)
+    want = d.mean(1) / (d.std(1, ddof=1) / np.sqrt(d.shape[1]))
+    np.testing.assert_allclose(m.compute(x, st, mask, FS)[:, 0], want, rtol=1e-12)
+    shifts = np.array([0, 57, 333])
+    slow = np.stack([m.compute(np.roll(x, k, axis=1), st, mask, FS) for k in shifts])
+    np.testing.assert_allclose(m.compute_shifted(x, st, mask, FS, shifts), slow, rtol=1e-12)
+
+
+def test_peth_simultaneous_band_finds_a_planted_response():
+    rng = np.random.default_rng(5)
+    n = 4000
+    onsets = np.arange(100, n - 100, 150)
+    x, st = _step_data(onsets, n=n, n_cells=2, length=15, step=2.0)
+    x = x + rng.normal(size=x.shape)
+    m = PETH(**SMALL, null_band=True, band="simultaneous", bin_s=0.1, n_null=100, min_shift_s=5)
+    e = m.extras(x, st, np.ones(n, bool), FS)
+    assert np.isfinite(e["peth_sim_threshold"]).all()
+    assert 0 <= e["latency_s"][0, 0] < 0.5 and np.isnan(e["latency_s"][1, 0])

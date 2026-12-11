@@ -92,6 +92,22 @@ def _frames(window_s: tuple[float, float], fs: float) -> tuple[int, int]:
 
 
 _MIN_NONZERO_PREPOST = 6
+_BAND_ALPHA = 0.05
+
+
+def studentized(x: np.ndarray, axis: int) -> np.ndarray:
+    """``mean / (sd / sqrt(n))`` along ``axis`` (sample sd), as CaLab's PETH.
+
+    No spread gives 0 for a zero mean and an infinity of the mean's sign otherwise (CaLab
+    uses the largest finite value, which ranks the same); NaN for fewer than two values.
+    """
+    n = x.shape[axis]
+    if n < 2:
+        return np.full(np.delete(x.shape, axis), np.nan)
+    m, sd = x.mean(axis=axis), x.std(axis=axis, ddof=1)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        t = m / (sd / np.sqrt(n))
+    return np.where(sd > 0, t, np.where(m == 0, 0.0, np.copysign(np.inf, m)))
 
 
 @register("metric")
@@ -168,6 +184,15 @@ class PETH(Metric):
         ``compute`` returns shape ``(n_cells, n_states)`` in activity units: mean
         over events of response-window mean minus baseline-window mean.
 
+    statistic : {"difference", "studentized"}, default "difference"
+        The tested value: the mean over events of response minus baseline, or that mean
+        divided by its standard error across events (CaLab's PETH), which favours
+        consistent responses over a few large ones.  A t value has no units.
+    band : {"pointwise", "simultaneous"}, default "pointwise"
+        How ``null_band`` defines the latency (see below).
+    latency_hold_s : float, default 0.2
+        Seconds the curve must stay beyond the simultaneous band for a latency.
+
     Notes
     -----
     **Tail.**  ``"two"``: activity can rise or fall after the event.
@@ -193,6 +218,17 @@ class PETH(Metric):
     of the ``ShuffleConfig`` null, is not multiplicity corrected, and does not change
     the tested statistic.  The shifted PETH is a gather over event windows, vectorised
     over shifts in blocks.
+
+    **Simultaneous band (``band="simultaneous"``, CaLab's).**  Per bin, the event average
+    is studentized across events, for the observed activity and for each shift.  Each
+    shift's largest absolute value over the bins at and after the onset gives a null
+    maximum; ``peth_sim_threshold`` ``(n_cells, n_states)`` is the ``ceil(0.95 (n + 1))``-th
+    smallest of the ``n`` maxima (infinite when there are too few).  ``latency_s`` is
+    then the first bin time ``>= 0`` from which the studentized curve stays beyond that
+    threshold, with one sign, for ``ceil(latency_hold_s / bin width)`` bins (at least one).
+    One threshold covers every bin after the onset, so chance crossings stay at 5 % for the
+    whole curve; the pointwise band is crossed by chance in some bins of most curves.
+    ``peth_null_lo`` / ``peth_null_hi`` / ``peth_null_mean`` are as for the pointwise band.
     """
 
     name: ClassVar[str] = "peth"
@@ -206,6 +242,7 @@ class PETH(Metric):
         "peth_null_hi": ("cell", "state", "time"),
         "peth_null_mean": ("cell", "state", "time"),
         "latency_s": ("cell", "state"),
+        "peth_sim_threshold": ("cell", "state"),
     }
     level: ClassVar[Literal["cell", "population"]] = "cell"
     default_tail: ClassVar[Tail] = "two"
@@ -238,6 +275,16 @@ class PETH(Metric):
     min_shift_s: float = Field(20.0, ge=0, description="Smallest shift (s) for the null band.")
     min_latency_bins: int = Field(
         2, ge=1, description="Consecutive bins outside the band that define a latency."
+    )
+    statistic: Literal["difference", "studentized"] = Field(
+        "difference",
+        description="Tested value: response minus baseline, or that over its standard error.",
+    )
+    band: Literal["pointwise", "simultaneous"] = Field(
+        "pointwise", description="Band that defines the latency of the null_band extras."
+    )
+    latency_hold_s: float = Field(
+        0.2, ge=0, description="Seconds beyond the simultaneous band that define a latency."
     )
 
     # -- geometry ---------------------------------------------------------- #
@@ -283,10 +330,43 @@ class PETH(Metric):
 
     # -- Metric contract --------------------------------------------------- #
 
+    def _studentized_shifted(
+        self,
+        activity: np.ndarray,
+        states: StateSpace,
+        mask: np.ndarray,
+        fs: float,
+        shifts: np.ndarray,
+    ) -> np.ndarray:
+        """Studentized response ``(n_shifts, n_cells, n_states)``, activity rolled by each shift."""
+        pre, post, (b0, b1), (r0, r1) = self._geometry(fs)
+        act = np.asarray(activity, dtype=np.float64)
+        n_cells, n_time = act.shape
+        ons = self.valid_onsets(states, np.asarray(mask, dtype=bool), fs)
+        shifts = np.asarray(shifts, dtype=np.int64)
+        out = np.full((shifts.size, n_cells, len(ons)), np.nan)
+        offs = np.arange(-pre, post)
+        for s, o in enumerate(ons):
+            if o.size < self.min_events:
+                continue
+            block = max(1, int(4e6 // (n_cells * o.size * offs.size)))
+            for i in range(0, shifts.size, block):
+                k = shifts[i : i + block]
+                # roll(x, k)[t] = x[(t - k) mod n]
+                idx = (o[None, :, None] + offs[None, None, :] - k[:, None, None]) % n_time
+                win = act[:, idx]  # (cells, shifts, events, window)
+                diff = win[..., r0 + pre : r1 + pre].mean(axis=3) - win[
+                    ..., b0 + pre : b1 + pre
+                ].mean(axis=3)
+                out[i : i + k.size, :, s] = studentized(diff, axis=2).T
+        return out
+
     def compute(
         self, activity: np.ndarray, states: StateSpace, mask: np.ndarray, fs: float
     ) -> np.ndarray:
         mask = np.asarray(mask, dtype=bool)
+        if self.statistic == "studentized":
+            return self._studentized_shifted(activity, states, mask, fs, np.zeros(1))[0]
         w, n_ev = self._weights(states, mask, fs)
         return self._nan_small(np.asarray(activity, dtype=np.float64) @ w, n_ev)
 
@@ -298,6 +378,8 @@ class PETH(Metric):
         fs: float,
         shifts: np.ndarray,
     ) -> np.ndarray | None:
+        if self.statistic == "studentized":
+            return self._studentized_shifted(activity, states, mask, fs, shifts)
         w, n_ev = self._weights(states, np.asarray(mask, dtype=bool), fs)
         return self._nan_small(shifted_sums(activity, w, shifts), n_ev)
 
@@ -353,15 +435,24 @@ class PETH(Metric):
         offs = np.arange(-pre, post)
         shape = (n_cells, n_states, n_bins)
         lo, hi, mean = (np.full(shape, np.nan) for _ in range(3))
+        sim = self.band == "simultaneous"
+        if sim:
+            thr = np.full((n_cells, n_states), np.nan)
+            latency = np.full((n_cells, n_states), np.nan)
+            hold = max(1, int(np.ceil(self.latency_hold_s / (nb / fs) - 1e-9)))
         for s, o in enumerate(ons):
             if o.size < self.min_events:
                 continue
+            if sim:
+                null_t = np.empty((n_cells, shifts.size, n_bins))
             null = np.empty((n_cells, shifts.size, n_bins))
             block = max(1, int(4e6 // (n_cells * o.size * offs.size)))
             for i in range(0, shifts.size, block):
                 k = shifts[i : i + block]
                 # roll(x, k)[t] = x[(t - k) mod n]; mean over events first (linear)
                 idx = (o[None, :, None] + offs[None, None, :] - k[:, None, None]) % n_time
+                if sim:
+                    null_t[:, i : i + k.size] = self._binned_t(act[:, idx], pre, b0, b1, nb, n_bins)
                 m = act[:, idx].mean(axis=2)  # (cells, shifts, window)
                 if self.baseline_subtract:
                     m = m - m[:, :, b0 + pre : b1 + pre].mean(axis=2, keepdims=True)
@@ -369,6 +460,18 @@ class PETH(Metric):
                 null[:, i : i + k.size] = m
             q = np.percentile(null, [2.5, 97.5], axis=1)
             lo[:, s], hi[:, s], mean[:, s] = q[0], q[1], null.mean(axis=1)
+            if sim:
+                idx = o[None, :, None] + offs[None, None, :]
+                obs = self._binned_t(act[:, idx], pre, b0, b1, nb, n_bins)[:, 0]
+                thr[:, s], latency[:, s] = self._simultaneous(obs, null_t, time_s, hold)
+        if sim:
+            return {
+                "peth_null_lo": lo,
+                "peth_null_hi": hi,
+                "peth_null_mean": mean,
+                "peth_sim_threshold": thr,
+                "latency_s": latency,
+            }
         with np.errstate(invalid="ignore"):
             out = (peth < lo) | (peth > hi)
         out &= np.isfinite(peth) & np.isfinite(lo)
@@ -390,5 +493,34 @@ class PETH(Metric):
             "latency_s": latency,
         }
 
+    def _binned_t(self, win, pre, b0, b1, nb, n_bins):
+        """Per-bin studentized event average ``(cells, shifts, n_bins)`` of windows
+        ``(cells, shifts, events, window)``, each event's baseline mean subtracted."""
+        win = win - win[..., b0 + pre : b1 + pre].mean(axis=-1, keepdims=True)
+        c, k, e = win.shape[:3]
+        binned = win[..., : n_bins * nb].reshape(c, k, e, n_bins, nb).mean(axis=-1)
+        return studentized(binned, axis=2)
 
-__all__ = ["PETH", "bouts", "event_onsets"]
+    @staticmethod
+    def _simultaneous(obs, null_t, time_s, hold):
+        """Threshold and latency per cell from the studentized curve ``obs`` (cells, bins) and
+        its shifts ``null_t`` (cells, shifts, bins)."""
+        post = time_s >= 0
+        n_cells, n_bins = obs.shape
+        thr, latency = np.full(n_cells, np.inf), np.full(n_cells, np.nan)
+        for c in range(n_cells):
+            nt = null_t[c][:, post]
+            maxima = np.sort(np.abs(nt[np.isfinite(nt).all(axis=1)]).max(axis=1, initial=-np.inf))
+            k = int(np.ceil((1 - _BAND_ALPHA) * (maxima.size + 1)))
+            if 1 <= k <= maxima.size:
+                thr[c] = maxima[k - 1]
+            with np.errstate(invalid="ignore"):
+                sign = np.where(np.isfinite(obs[c]) & (np.abs(obs[c]) > thr[c]), np.sign(obs[c]), 0)
+            for b in np.flatnonzero(post):
+                if sign[b] != 0 and b + hold <= n_bins and (sign[b : b + hold] == sign[b]).all():
+                    latency[c] = time_s[b]
+                    break
+        return thr, latency
+
+
+__all__ = ["PETH", "bouts", "event_onsets", "studentized"]
