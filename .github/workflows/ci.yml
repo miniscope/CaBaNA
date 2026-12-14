@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main, framework-demo]
+    branches: [main, framework-demo, backend-framework]
   pull_request:
 
 jobs:
