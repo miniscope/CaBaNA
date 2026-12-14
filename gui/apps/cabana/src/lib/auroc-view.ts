@@ -1,6 +1,6 @@
 // What the auROC results screens show, derived from a finished run.
 
-import { responseOf, type Response } from './auroc.ts';
+import { minGroupSamples, responseOf, type Response } from './auroc.ts';
 import { aurocOutcome, aurocSettings, aurocUses, type AurocOutcome } from './auroc-run.ts';
 import { depChanges, runDeps } from './run-deps.ts';
 import { AUROC_LABELS, describeChanges, runMatch } from './engine.ts';
@@ -138,7 +138,12 @@ export function summarize(out: AurocOutcome): Summary {
     patterns: [...patterns]
       .map(([pattern, n]) => ({ pattern, cells: n }))
       .sort((a, b) => b.cells - a.cells),
-    tooFewFrames: out.info.filter((i) => i.during < 20 || i.outside < 20).map((i) => i.label),
+    tooFewFrames: out.info
+      .filter(
+        (i) =>
+          i.during < minGroupSamples(out.input.fs) || i.outside < minGroupSamples(out.input.fs),
+      )
+      .map((i) => i.label),
   };
 }
 

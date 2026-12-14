@@ -3,7 +3,6 @@
 import { createMemo, type JSX } from 'solid-js';
 import { MetricCards } from '../components/MetricCards.tsx';
 import { aurocCards } from '../lib/auroc-population.ts';
-import { MIN_FRAMES } from '../lib/auroc.ts';
 import { type AurocOutcome } from '../lib/auroc-run.ts';
 import { summarize } from '../lib/auroc-view.ts';
 import { exportGroups } from './AurocResults.tsx';
@@ -59,8 +58,8 @@ export function Header(props: {
               {s().missingCells === 1 ? '' : 's'} in this run.
             </li>
             <li>
-              <strong>Too few frames:</strong> a behavior has fewer than {MIN_FRAMES} included
-              frames during it or outside it. That behavior is not evaluated for any cell.
+              <strong>Too few frames:</strong> a behavior has less than 1 s of included frames
+              during it or outside it. That behavior is not evaluated for any cell.
               {s().tooFewFrames.length
                 ? ` In this run: ${s().tooFewFrames.join(', ')}.`
                 : ' None in this run.'}

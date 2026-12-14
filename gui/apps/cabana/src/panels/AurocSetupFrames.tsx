@@ -104,8 +104,8 @@ function TimeBin(): JSX.Element {
           not counted for it; a bin counts as included only when all of its frames are. Keep bins
           well inside the bouts: the longer the bin, the more bins straddle a bout's start or end
           and are left out. The suggestion is the shortest bin in which a typical cell is zero in at
-          most a quarter of the bins, no longer than a third of the shortest typical bout. The
-          minimum of 20 frames per group then counts bins.
+          most a quarter of the bins, no longer than a third of the shortest typical bout. The 1 s
+          minimum per group is then measured in whole bins: with 0.5 s bins, at least 2 bins.
         </InfoTip>
       </div>
       <div class="cb-au-refs" role="radiogroup" aria-label="Time bin">

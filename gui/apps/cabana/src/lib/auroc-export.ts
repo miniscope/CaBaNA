@@ -1,6 +1,6 @@
 // What the auROC results screen exports: one CSV of the cell-behavior pairs, and the run's settings as JSON.
 
-import { MIN_FRAMES } from './auroc.ts';
+import { MIN_GROUP_S, minGroupSamples } from './auroc.ts';
 import type { AurocOutcome } from './auroc-run.ts';
 import { aurocOf, pAdjOf, pRawOf, responseAt, RESPONSE_CSV, summarize } from './auroc-view.ts';
 
@@ -47,6 +47,7 @@ export function aurocCsv(out: AurocOutcome): string {
 export function aurocMetadata(out: AurocOutcome) {
   const s = out.settings;
   const sum = summarize(out);
+  const min = minGroupSamples(out.input.fs);
   return {
     analysis: 'auroc',
     cells_analyzed: out.cellIds.length,
@@ -58,9 +59,9 @@ export function aurocMetadata(out: AurocOutcome) {
     },
     behaviors: out.info.map((i) => ({
       ...i,
-      tested: i.during >= MIN_FRAMES && i.outside >= MIN_FRAMES,
+      tested: i.during >= min && i.outside >= min,
     })),
-    min_frames: MIN_FRAMES,
+    min_group_s: MIN_GROUP_S,
     time_bin: {
       mode: s.binMode,
       bin_s: s.binMode !== 'off' && s.binS > 0 ? s.binS : null,

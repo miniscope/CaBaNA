@@ -12,7 +12,7 @@ import { Portal } from 'solid-js/web';
 import { BackToCards } from './AnalysisBack.tsx';
 import { ConfigureBody, type ConfigureControl } from '../components/ConfigureBody.tsx';
 import { guided } from '../lib/guided.ts';
-import { matchGroupsOf, MIN_FRAMES } from '../lib/auroc.ts';
+import { matchGroupsOf, minGroupSamples } from '../lib/auroc.ts';
 import {
   aurocData,
   aurocPlan,
@@ -229,7 +229,8 @@ export function AurocSetup(props: {
   const counts = createMemo(() => (plan() ? groupCounts(plan()!, eligible()) : []));
   const frames = createMemo(() => (ok() ? frameSelection(ok()!) : undefined));
   const tooFew = (i: number) =>
-    ok()!.info[i].during < MIN_FRAMES || ok()!.info[i].outside < MIN_FRAMES;
+    ok()!.info[i].during < minGroupSamples(ok()!.fs) ||
+    ok()!.info[i].outside < minGroupSamples(ok()!.fs);
 
   // Behaviors with too few frames, and behaviors not marked measured, start out unselected, once,
   // when the data first appear. Every behavior stays in the list.
@@ -265,12 +266,20 @@ export function AurocSetup(props: {
     if (!pairMode()) return { n: ok()!.info[i], enough: !tooFew(i) };
     if (i !== pair()[0]) return undefined;
     const n = plan()!.info[0];
-    return { n, enough: Math.min(n.during, n.outside) >= MIN_FRAMES };
+    return { n, enough: Math.min(n.during, n.outside) >= minGroupSamples(plan()!.input.fs) };
   };
-  const insufficient = () =>
-    pairMode()
-      ? plan()!.info.filter((b) => Math.min(b.during, b.outside) < MIN_FRAMES)
-      : ok()!.info.filter((_, i) => tooFew(i));
+  // Each short behavior with the included time of its smaller group, in seconds (counts are bins when binned).
+  const insufficient = () => {
+    const [rows, fs] = pairMode()
+      ? [
+          plan()!.info.filter(
+            (b) => Math.min(b.during, b.outside) < minGroupSamples(plan()!.input.fs),
+          ),
+          plan()!.input.fs,
+        ]
+      : [ok()!.info.filter((_, i) => tooFew(i)), ok()!.fs];
+    return rows.map((b) => ({ label: b.label, seconds: Math.min(b.during, b.outside) / fs }));
+  };
 
   const [advanced, setAdvanced] = createSignal(false);
   let advBtn!: HTMLButtonElement;

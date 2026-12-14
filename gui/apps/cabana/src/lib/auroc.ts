@@ -22,7 +22,10 @@ export interface AurocInput {
   mask: Uint8Array;
 }
 
-export const MIN_FRAMES = 20;
+/** Minimum included time per group, as `AUROC.min_s` in the framework. */
+export const MIN_GROUP_S = 1;
+/** Minimum samples per group at the rate `fs` of the samples tested (frames, or bins when binned). */
+export const minGroupSamples = (fs: number) => MIN_GROUP_S * fs;
 
 const row = (m: AurocInput, c: number) => m.neural.subarray(c * m.frames, (c + 1) * m.frames);
 const behaviorRow = (m: AurocInput, b: number) =>
@@ -88,7 +91,7 @@ export function aurocFromRankSum(r1: number, n1: number, n0: number, minFrames: 
  * with a non-finite neural value among the included frames, and for a behavior with fewer than
  * `minFrames` included frames inside or outside it. Excluded frames are left out entirely.
  */
-export function observedAuroc(m: AurocInput, minFrames = MIN_FRAMES): Float64Array {
+export function observedAuroc(m: AurocInput, minFrames = minGroupSamples(m.fs)): Float64Array {
   const { n1, n0 } = frameCounts(m);
   const kept: number[] = [];
   for (let t = 0; t < m.frames; t++) if (m.mask[t]) kept.push(t);
@@ -143,7 +146,7 @@ export function shiftedAurocCell(
   m: AurocInput,
   c: number,
   shifts: ArrayLike<number>,
-  minFrames = MIN_FRAMES,
+  minFrames = minGroupSamples(m.fs),
 ): Float64Array {
   const { frames: n, nBehaviors: nb } = m;
   const { n1, n0 } = frameCounts(m);
@@ -336,7 +339,7 @@ export function analyzeAuroc(
   m: AurocInput,
   shifts: ArrayLike<number>,
   correction: 'none' | 'max_stat',
-  minFrames = MIN_FRAMES,
+  minFrames = minGroupSamples(m.fs),
   onCell?: (done: number) => void,
 ): AurocResult {
   const nb = m.nBehaviors;

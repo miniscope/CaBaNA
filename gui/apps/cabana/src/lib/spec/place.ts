@@ -140,7 +140,7 @@ export function aurocPipeline(
       analyses: [
         {
           name: 'auroc',
-          metric: { name: 'auroc', min_frames: 20 },
+          metric: { name: 'auroc', min_s: 1, min_frames: null },
           states: 'auroc_target',
           ...(s.speedFilter && { masks: ['speed'] }),
           shuffle,

@@ -152,7 +152,8 @@ export function ComparisonTimeline(props: {
           </p>
           <p>
             The rows follow the settings: changing the behaviors, the comparison or the frame
-            selection redraws them. Each row needs at least 20 frames in both groups to be tested.
+            selection redraws them. Each row needs at least 1 s of included time in both groups to
+            be tested.
           </p>
         </>
       }

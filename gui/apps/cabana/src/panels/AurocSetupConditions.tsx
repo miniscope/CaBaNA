@@ -1,6 +1,5 @@
 // auROC setup: the conditions section (reference group, condition picker and live frame counts).
 import { For, Show, type JSX } from 'solid-js';
-import { MIN_FRAMES } from '../lib/auroc.ts';
 import { aurocSettings, setAurocSettings, type AurocData } from '../lib/auroc-run.ts';
 import {
   conditionGroups,
@@ -28,7 +27,7 @@ export function AurocConditionsSection(props: {
   eligible: () => number;
   rowCounts: (i: number) => RowCounts | undefined;
   tooFew: (i: number) => boolean;
-  insufficient: () => { label: string; during: number; outside: number }[];
+  insufficient: () => { label: string; seconds: number }[];
   toggle: (label: string) => void;
 }): JSX.Element {
   const { ok, pairMode, pair, counts, eligible, rowCounts, tooFew, insufficient, toggle } = props;
@@ -256,12 +255,13 @@ export function AurocConditionsSection(props: {
       <div class="cb-muted">
         <Show
           when={insufficient().length}
-          fallback={`${MIN_FRAMES} frames required in the behavior and in the comparison group.`}
+          fallback={
+            'At least 1 s of included time is required in the behavior and in the comparison group.'
+          }
         >
           {insufficient()
             .map(
-              (b) =>
-                `${b.label}: ${Math.min(b.during, b.outside)} frames; ${MIN_FRAMES} required in each group`,
+              (b) => `${b.label}: ${b.seconds.toFixed(2)} s; at least 1 s required in each group`,
             )
             .join(' · ')}
         </Show>

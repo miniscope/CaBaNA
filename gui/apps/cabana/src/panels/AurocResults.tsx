@@ -15,7 +15,7 @@ import { Portal } from 'solid-js/web';
 import { Heatmap } from './AurocPopulationHeatmap.tsx';
 import { BehaviorSummary } from './AurocPopulationSummary.tsx';
 import { Header } from './AurocResultsHeader.tsx';
-import { MIN_FRAMES, type Response } from '../lib/auroc.ts';
+import { type Response } from '../lib/auroc.ts';
 import { aurocCsv, aurocMetadata } from '../lib/auroc-export.ts';
 import {
   aurocProgressText,
@@ -88,8 +88,8 @@ export const RESPONSE_NOTE = (
       uncorrected p-value with no correction) is below α and auROC is above 0.5, and{' '}
       <strong>Lower activity</strong> when it is below α and auROC is below 0.5. Otherwise it is{' '}
       <strong>Not significant</strong>. <strong>Not evaluated</strong> means auROC was undefined:
-      the cell has a missing neural value among the included frames, or the behavior has fewer than{' '}
-      {MIN_FRAMES} included frames during or outside it.
+      the cell has a missing neural value among the included frames, or the behavior has less than 1
+      s of included frames during or outside it.
     </p>
     <p>
       Higher and Lower describe neural values during the behavior relative to the reference group.
@@ -846,7 +846,7 @@ function Inspector(props: { ctx: Ctx }): JSX.Element {
       return `${cell} does not differ significantly between ${beh} and ${against ?? 'the rest of the included frames'}.`;
     return o().cellsMissing.includes(c().c)
       ? `${cell} was not evaluated: it has a missing neural value among the included frames.`
-      : `${cell} was not evaluated for ${o().labels[c().b]}: a group has fewer than ${MIN_FRAMES} included frames.`;
+      : `${cell} was not evaluated for ${o().labels[c().b]}: a group has less than 1 s of included frames.`;
   };
   const hist = (w?: number, h?: number) => (
     <Show when={o().nullKept} fallback={<p class="cb-muted">{nullMissingText(o())}</p>}>
@@ -1257,7 +1257,7 @@ function RunDetails(props: { out: AurocOutcome; onClose: () => void }): JSX.Elem
             }
           />
           <KV
-            k={`Behaviors with fewer than ${MIN_FRAMES} frames`}
+            k="Behaviors with less than 1 s of included frames"
             v={summarize(o()).tooFewFrames.join(', ') || 'None'}
           />
         </section>

@@ -122,17 +122,17 @@ describe('selected in', () => {
 describe('starting selection without opening the analysis pages', () => {
   it('leaves out auROC behaviors that are not measured or have too few frames', () => {
     const info = [{ during: 5, outside: 100 }] as never;
-    expect(aurocDefaultUnselected({ labels: ['b'], info })).toEqual(['b']);
+    expect(aurocDefaultUnselected({ labels: ['b'], info, fs: 20 })).toEqual(['b']);
   });
   it('seeds once, so Selected in no longer lists every label', () => {
-    seedAurocSelection({ labels: ['a'], info: [{ during: 5, outside: 5 }] as never });
+    seedAurocSelection({ labels: ['a'], info: [{ during: 5, outside: 5 }] as never, fs: 20 });
     seedPethSelection(['a']);
     const sel = [
       { analysis: 'auROC', available: ['a'], exclude: [...aurocSettings.unselected] },
       { analysis: 'PETH', available: ['a'], exclude: [...pethSettings.unselected] },
     ];
     expect(selectedIn('a', sel)).not.toContain('auROC');
-    seedAurocSelection({ labels: ['a'], info: [{ during: 500, outside: 500 }] as never });
+    seedAurocSelection({ labels: ['a'], info: [{ during: 500, outside: 500 }] as never, fs: 20 });
     expect(aurocSettings.unselected).toContain('a');
   });
 });

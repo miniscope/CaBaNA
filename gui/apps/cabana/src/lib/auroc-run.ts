@@ -14,7 +14,7 @@ import { active, cancelRun, history, lastError, latest, runAnalysis } from './ru
 import {
   behaviorFrames,
   frameCounts,
-  MIN_FRAMES,
+  minGroupSamples,
   shiftedAurocCell,
   type AurocInput,
   type AurocMinShift,
@@ -144,17 +144,17 @@ export function aurocUses(s: AurocSettings): Uses {
 }
 
 /** The behaviors left out at first: not marked measured, or with too few frames to test. */
-export const aurocDefaultUnselected = (d: Pick<AurocData, 'labels' | 'info'>): string[] => {
+export const aurocDefaultUnselected = (d: Pick<AurocData, 'labels' | 'info' | 'fs'>): string[] => {
+  const min = minGroupSamples(d.fs);
   const notMeasured = aurocPreselected(d.labels);
   return d.labels.filter(
-    (l, i) =>
-      notMeasured.includes(l) || d.info[i].during < MIN_FRAMES || d.info[i].outside < MIN_FRAMES,
+    (l, i) => notMeasured.includes(l) || d.info[i].during < min || d.info[i].outside < min,
   );
 };
 
 let aurocSeeded = false;
 /** Sets the starting selection once, so other pages show it without the auROC page having been opened. */
-export function seedAurocSelection(d: Pick<AurocData, 'labels' | 'info'>): void {
+export function seedAurocSelection(d: Pick<AurocData, 'labels' | 'info' | 'fs'>): void {
   if (aurocSeeded) return;
   aurocSeeded = true;
   setAurocSettings('unselected', aurocDefaultUnselected(d));
@@ -583,7 +583,7 @@ export function shiftedValues(out: AurocOutcome, cellIndex: number): Float64Arra
   const key = `${cellIndex}`;
   let v = cache.get(key);
   if (!v) {
-    v = shiftedAurocCell(out.input, cellIndex, out.shifts, MIN_FRAMES);
+    v = shiftedAurocCell(out.input, cellIndex, out.shifts, minGroupSamples(out.input.fs));
     cache.set(key, v);
   }
   return v;

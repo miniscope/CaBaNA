@@ -1,6 +1,5 @@
 // auROC setup: shared field layout, the method text, and the comparison type cards.
 import { For, Show, type JSX } from 'solid-js';
-import { MIN_FRAMES } from '../lib/auroc.ts';
 import { COMPARISON_TYPES } from '../lib/auroc-setup.ts';
 import { InfoTip } from './InfoTip.tsx';
 import { AurocScale } from './AurocPanel.tsx';
@@ -38,9 +37,9 @@ export function AurocMethodText(): JSX.Element {
       </p>
       <p>
         <strong>Not evaluated:</strong> auROC is left undefined when a cell has a missing neural
-        value among the included frames, or when either group has fewer than {MIN_FRAMES} included
-        frames. These results are not zero and not nonsignificant; they are left out of the counts
-        of evaluated cells.
+        value among the included frames, or when either group has less than 1 s of included frames.
+        These results are not zero and not nonsignificant; they are left out of the counts of
+        evaluated cells.
       </p>
     </>
   );

@@ -55,7 +55,8 @@
     "name": "auroc",
     "metric": {
      "name": "auroc",
-     "min_frames": 20
+     "min_s": 1,
+     "min_frames": null
     },
     "states": "auroc_target",
     "shuffle": {
