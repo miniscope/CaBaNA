@@ -94,11 +94,12 @@ def test_dense_equals_label_path(p, data):
 @given(problem(max_states=6, min_cells=3, min_time=100), st.randoms(use_true_random=False))
 def test_cell_permutation_invariance(metric_name, p, rnd):
     act, labels, n_states = p
-    # a (near-)constant activity makes observed == null up to summation order, and
+    # a (near-)constant cell makes observed == null up to summation order, and
     # BLAS sums rows in a position-dependent order, so exact p-value ties are not
     # invariant under permutation; that is a property of float arithmetic, not of
-    # the engine
-    assume(float(np.std(act)) > 1e-6 * (float(np.abs(act).max()) + 1e-300))
+    # the engine. Such cells are left out of the null-based comparisons below.
+    varies = np.std(act, axis=1) > 1e-6 * (np.abs(act).max(axis=1) + 1e-300)
+    assume(varies.any())
     sp = _states(labels, n_states)
     mask = np.ones(act.shape[1], dtype=bool)
     perm = np.arange(act.shape[0])
@@ -108,8 +109,13 @@ def test_cell_permutation_invariance(metric_name, p, rnd):
     a = shuffle_test(metric, act, sp, mask, cfg, FS)
     b = shuffle_test(metric, act[perm], sp, mask, cfg, FS)
     for field in ("observed", "p_value", "null_lo", "null_hi", "null_median"):
+        rows = slice(None) if field == "observed" else varies[perm]
         np.testing.assert_allclose(
-            getattr(b, field), getattr(a, field)[perm], rtol=1e-9, atol=1e-12, equal_nan=True
+            getattr(b, field)[rows],
+            getattr(a, field)[perm][rows],
+            rtol=1e-9,
+            atol=1e-12,
+            equal_nan=True,
         )
     np.testing.assert_array_equal(a.shifts, b.shifts)
 
