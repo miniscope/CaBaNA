@@ -93,6 +93,7 @@ def run(sess, space_name="auroc_target"):
         "shifts": r.shifts.tolist(),
         "observed": nn(r.observed),
         "p": nn(r.p_value),
+        "tied": nn(metric.extras(sess.activity, st, sess.masks["include"], sess.fs)["tied_pairs"]),
     }
 
 

@@ -149,6 +149,42 @@ export function observedAuroc(m: AurocInput, minFrames = minGroupSamples(m.fs)):
   return out;
 }
 
+/**
+ * `AUROC.extras` `tied_pairs`: the share of in-behavior/reference pairs with equal values, cells x
+ * behaviors (cell * nBehaviors + behavior), from the same frames as `observedAuroc`. NaN where a
+ * group is empty. Information only: tied pairs count as half in the auROC.
+ */
+export function tiedPairs(m: AurocInput): Float64Array {
+  if (m.behaviorMask) {
+    const nb = m.nBehaviors;
+    const out = new Float64Array(m.cells * nb);
+    for (let b = 0; b < nb; b++) {
+      const one = tiedPairs(singleBehavior(m, b));
+      for (let c = 0; c < m.cells; c++) out[c * nb + b] = one[c];
+    }
+    return out;
+  }
+  const { n1, n0 } = frameCounts(m);
+  const out = new Float64Array(m.cells * m.nBehaviors).fill(NaN);
+  for (let c = 0; c < m.cells; c++)
+    for (let b = 0; b < m.nBehaviors; b++) {
+      if (!(n1[b] > 0 && n0[b] > 0)) continue;
+      const lab = behaviorRow(m, b);
+      const inside = new Map<number, number>();
+      const outside = new Map<number, number>();
+      for (let t = 0; t < m.frames; t++) {
+        if (!m.mask[t]) continue;
+        const group = lab[t] ? inside : outside;
+        const v = row(m, c)[t];
+        group.set(v, (group.get(v) ?? 0) + 1);
+      }
+      let pairs = 0;
+      for (const [v, k] of inside) pairs += k * (outside.get(v) ?? 0);
+      out[c * m.nBehaviors + b] = pairs / (n1[b] * n0[b]);
+    }
+  return out;
+}
+
 /** Dense 0-based ranks of one series (equal values share a rank) and the number of distinct values. */
 function denseRanks(x: ArrayLike<number>): { dense: Int32Array; width: number } {
   const sorted = Float64Array.from(x).sort();
@@ -381,6 +417,8 @@ export interface AurocResult {
   pRaw: Float64Array;
   /** Max-stat adjusted p-value across the behaviors of each cell (equal to `pRaw` with no correction). */
   pAdj: Float64Array;
+  /** Share of in-behavior/reference pairs with equal values, cells x behaviors. Absent in older saved runs. */
+  tiedPairs?: Float64Array;
 }
 
 /** `shuffle_test` for the auROC metric on the given shifts: observed values, p-values and the correction. */
@@ -406,7 +444,7 @@ export function analyzeAuroc(
     );
     onCell?.(c + 1);
   }
-  return { observed, pRaw, pAdj };
+  return { observed, pRaw, pAdj, tiedPairs: tiedPairs(m) };
 }
 
 /** The behaviors speed matching can use (at least `minFrames` included frames) for this input; shared mask, as the framework. */

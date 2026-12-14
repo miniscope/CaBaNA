@@ -4,7 +4,7 @@ import { createMemo, type JSX } from 'solid-js';
 import { MetricCards } from '../components/MetricCards.tsx';
 import { aurocCards } from '../lib/auroc-population.ts';
 import { type AurocOutcome } from '../lib/auroc-run.ts';
-import { summarize } from '../lib/auroc-view.ts';
+import { referenceText, summarize } from '../lib/auroc-view.ts';
 import { exportGroups } from './AurocResults.tsx';
 import { InfoTip } from './InfoTip.tsx';
 import { ExportMenu } from './results/ExportMenu.tsx';
@@ -39,7 +39,8 @@ export function Header(props: {
       </div>
       <MetricCards label="auROC results" cards={aurocCards(o(), props.b)} />
       <p class="cb-muted cb-ar-note">
-        Significant = adjusted p &lt; {o().settings.alpha}.{' '}
+        Each behavior is compared with {referenceText(o())}. Significant = adjusted p &lt;{' '}
+        {o().settings.alpha}.{' '}
         {maxStat()
           ? `Max-stat correction across the ${o().labels.length} selected behaviors within each cell, not across cells.`
           : 'No correction for multiple comparisons.'}{' '}

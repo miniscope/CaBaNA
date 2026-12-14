@@ -51,6 +51,23 @@ export const pAdjOf = (out: AurocOutcome, c: number, b: number) =>
   out.result.pAdj[c * nBehaviors(out) + b];
 export const pRawOf = (out: AurocOutcome, c: number, b: number) =>
   out.result.pRaw[c * nBehaviors(out) + b];
+/** Share of tied in-behavior/reference pairs, or undefined when the run did not record it. */
+export const tiedOf = (out: AurocOutcome, c: number, b: number): number | undefined =>
+  out.result.tiedPairs?.[c * nBehaviors(out) + b];
+/** What each behavior was compared with: "vs all other included frames", or "vs B" in pair mode. */
+export const referenceText = (out: AurocOutcome) => out.against ?? 'all other included frames';
+
+/** The guard (2σ, as `aurocPlan`) around each behavior's own start and end when smoothing is on, else undefined. */
+export function guardText(sigmaS: number): string | undefined {
+  if (!(sigmaS > 0)) return undefined;
+  const guard = Number((2 * sigmaS).toPrecision(6));
+  return `Frames within 2σ = ${guard} s of each behavior's start and end are left out of that behavior's comparison (smoothing spreads activity across the boundary).`;
+}
+
+/** Why tied pairs matter, for the tied-pairs help. */
+export const TIED_PAIRS_NOTE =
+  'Share of in-behavior/reference pairs with equal values. Tied pairs count as half, which pulls auROC toward 0.5; for sparse events on single frames most pairs are tied zeros. Time bins reduce ties.';
+
 export const responseAt = (out: AurocOutcome, c: number, b: number): Response =>
   responseOf(aurocOf(out, c, b), pAdjOf(out, c, b), out.settings.alpha);
 

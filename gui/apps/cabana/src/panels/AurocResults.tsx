@@ -37,6 +37,9 @@ import {
   aurocOf,
   pAdjOf,
   pRawOf,
+  guardText,
+  TIED_PAIRS_NOTE,
+  tiedOf,
   rankedCells,
   responseAt,
   RESPONSES,
@@ -809,6 +812,9 @@ function CellBrowser(props: { ctx: Ctx }): JSX.Element {
   );
 }
 
+/** A tied-pairs share as a whole percent; a dash when it is undefined. */
+const tiedText = (t: number) => (Number.isFinite(t) ? `${Math.round(t * 100)}%` : '–');
+
 /** Why a null histogram cannot be drawn. */
 const nullMissingText = (out: AurocOutcome) =>
   out.record?.null_not_kept
@@ -933,6 +939,18 @@ function Inspector(props: { ctx: Ctx }): JSX.Element {
             </div>
             <Resp r={r()} />
           </div>
+          <Show when={tiedOf(o(), c().c, c().b) !== undefined}>
+            <div>
+              <div class="cb-muted">
+                Tied pairs
+                <InfoTip label="About tied pairs">{TIED_PAIRS_NOTE}</InfoTip>
+              </div>
+              <span>
+                {tiedText(tiedOf(o(), c().c, c().b)!)}{' '}
+                <span class="cb-muted">(in this behavior vs {o().against ?? 'the reference'})</span>
+              </span>
+            </div>
+          </Show>
           <p class="cb-ar-sentence">
             {sentence()}{' '}
             <Show when={rank()}>
@@ -1029,6 +1047,9 @@ function Inspector(props: { ctx: Ctx }): JSX.Element {
                         <th>auROC</th>
                         <th>Adj. p</th>
                         <th>Response</th>
+                        <Show when={o().result.tiedPairs}>
+                          <th>Tied pairs</th>
+                        </Show>
                       </tr>
                     </thead>
                     <tbody>
@@ -1041,6 +1062,9 @@ function Inspector(props: { ctx: Ctx }): JSX.Element {
                             <td>
                               <Resp r={responseAt(o(), c().c, b)} />
                             </td>
+                            <Show when={o().result.tiedPairs}>
+                              <td>{tiedText(tiedOf(o(), c().c, b) ?? NaN)}</td>
+                            </Show>
                           </tr>
                         )}
                       </For>
@@ -1176,6 +1200,9 @@ function RunDetails(props: { out: AurocOutcome; onClose: () => void }): JSX.Elem
         <section>
           <h4>Comparison</h4>
           <KV k="Reference group" v={o().against ?? 'All other included frames'} />
+          <Show when={guardText(o().prep.eventSigmaS)}>
+            {(g) => <p class="cb-muted">Guard: {g()}</p>}
+          </Show>
           <For each={o().info}>
             {(i) => (
               <KV

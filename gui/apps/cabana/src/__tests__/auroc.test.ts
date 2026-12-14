@@ -8,6 +8,7 @@ import {
   selectAurocMinShift,
   shiftedAurocCell,
   averageRanks,
+  tiedPairs,
   type AurocInput,
 } from '../lib/auroc.ts';
 import ref from './auroc_reference.json';
@@ -90,6 +91,20 @@ describe('analyzeAuroc end to end', () => {
 });
 
 describe('auROC details', () => {
+  it('tied pairs: in 0,0,1 against out 0,0,2 is 4/9; an empty group is NaN', () => {
+    const m: AurocInput = {
+      neural: Float64Array.from([0, 0, 1, 0, 0, 2]),
+      cells: 1,
+      frames: 6,
+      fs: 1,
+      behaviors: Uint8Array.from([1, 1, 1, 0, 0, 0, 1, 1, 1, 1, 1, 1]),
+      nBehaviors: 2,
+      mask: Uint8Array.from([1, 1, 1, 1, 1, 1]),
+    };
+    const t = tiedPairs(m);
+    expect(t[0]).toBeCloseTo(4 / 9, 12);
+    expect(t[1]).toBeNaN();
+  });
   it('average ranks match scipy.rankdata with ties', () =>
     expect(Array.from(averageRanks([3, 1, 3, 2, 3]))).toEqual([4, 1, 4, 2, 4]));
   it('a NaN cell stays Not evaluated, a NaN in an excluded gap does not', () => {

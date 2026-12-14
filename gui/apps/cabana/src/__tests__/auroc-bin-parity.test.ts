@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { analyzeAuroc, type AurocInput } from '../lib/auroc.ts';
+import { analyzeAuroc, tiedPairs, type AurocInput } from '../lib/auroc.ts';
 import { guardMasks, rebinAuroc, type BinInput } from '../lib/auroc-bin.ts';
 import { aurocPlan, type AurocData } from '../lib/auroc-run.ts';
 import ref from './auroc_bin_reference.json';
@@ -10,7 +10,12 @@ import ref from './auroc_bin_reference.json';
 // behavior A against B. The browser engine must build the same masks and give the same auROC and
 // p-values from the same shifts.
 
-type Case = { shifts: number[]; observed: (number | null)[]; p: (number | null)[] };
+type Case = {
+  shifts: number[];
+  observed: (number | null)[];
+  p: (number | null)[];
+  tied: (number | null)[];
+};
 const nan = (a: (number | null)[]) => a.map((x) => (x === null ? NaN : x));
 const same = (got: ArrayLike<number>, want: (number | null)[], digits = 9) => {
   const w = nan(want);
@@ -42,6 +47,8 @@ function sameAuroc(input: AurocInput, c: Case) {
   const r = analyzeAuroc(input, c.shifts, 'none');
   same(r.observed, c.observed, 6);
   same(r.pRaw, c.p, 12);
+  same(r.tiedPairs!, c.tied, 12);
+  same(tiedPairs(input), c.tied, 12);
 }
 
 describe('auROC time bins match the framework engine', () => {

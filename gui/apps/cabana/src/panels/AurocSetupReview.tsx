@@ -4,6 +4,7 @@ import type { GuidedSection } from '../components/GuidedSetup.tsx';
 import type { SummaryGroup } from '../components/GuidedReview.tsx';
 import { aurocPlan, aurocSettings, type AurocData } from '../lib/auroc-run.ts';
 import { frameSelection, percentOf } from '../lib/auroc-setup.ts';
+import { guardText } from '../lib/auroc-view.ts';
 import { prep } from '../lib/preprocess.ts';
 import { PreviewBody } from './PreviewBody.tsx';
 import { ComparisonTimeline } from './AurocComparisonTimeline.tsx';
@@ -119,6 +120,9 @@ export function aurocSummary(v: AurocSetupView): SummaryGroup[] {
         { label: 'Cells', value: `${ok()!.cells}` },
         { label: 'Neural input', value: `deconvolved events · ${Number(ok()!.fs.toFixed(2))} Hz` },
         { label: 'Smoothing', value: smoothing(), note: 'Preprocess' },
+        ...(guardText(prep.eventSigmaS)
+          ? [{ label: 'Guard', value: guardText(prep.eventSigmaS)! }]
+          : []),
         { label: 'Label padding', value: `${prep.labelPadS} s`, note: 'Preprocess' },
         { label: 'Engine', value: framework() ? 'Framework' : 'Browser' },
       ],

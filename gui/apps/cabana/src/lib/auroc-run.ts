@@ -570,6 +570,7 @@ async function runAurocBrowser(): Promise<void> {
         observed: cat((p) => p.observed),
         pRaw: cat((p) => p.pRaw),
         pAdj: cat((p) => p.pAdj),
+        tiedPairs: cat((p) => p.tiedPairs ?? new Float64Array(0)),
       },
       cellsMissing: data.cellsMissing,
       shifts: draw.shifts,

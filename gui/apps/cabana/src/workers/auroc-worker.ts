@@ -49,6 +49,7 @@ onmessage = (e: MessageEvent<AurocWorkerInbound>) => {
         result.observed.buffer,
         result.pRaw.buffer,
         result.pAdj.buffer,
+        ...(result.tiedPairs ? [result.tiedPairs.buffer] : []),
       ]);
     }
   } catch (err) {

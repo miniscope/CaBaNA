@@ -60,6 +60,7 @@ export async function aurocFromFramework(
       pRaw,
       // With no correction the adjusted p equals the raw p (also what the run stores)
       pAdj: r.tested.pAdj ? float64(r.tested.pAdj) : pRaw,
+      tiedPairs: r.extras.tied_pairs ? float64(r.extras.tied_pairs) : undefined,
     },
     shifts,
     uniqueShifts: unique,
