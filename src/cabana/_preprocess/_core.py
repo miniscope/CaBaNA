@@ -190,14 +190,28 @@ class RebinTime(PreprocessStep):
         ),
     )
 
+    mixed: Literal["space", "state"] = Field(
+        "space",
+        description=(
+            "'space': a mixed bin leaves the whole space's support. 'state': it leaves only the "
+            "per-state mask '<space>:<state>' of each state it is mixed in."
+        ),
+    )
+
     def to_dict(self) -> dict[str, Any]:
-        # Left out when unused, so specs (and their hashes) without it stay as they were.
+        # Left out when unused, so specs (and their hashes) without them stay as they were.
         d = super().to_dict()
         if not self.drop_mixed:
             d.pop("drop_mixed")
+        if self.mixed == "space":
+            d.pop("mixed")
         return d
 
     def apply(self, session: Session) -> Session:
         return session.rebin(
-            self.bin_s, self.activity_method, self.min_fraction, drop_mixed=self.drop_mixed
+            self.bin_s,
+            self.activity_method,
+            self.min_fraction,
+            drop_mixed=self.drop_mixed,
+            mixed=self.mixed,
         )

@@ -45,7 +45,7 @@ def _events(rng: np.random.Generator, n: int, kind: str) -> np.ndarray:
     return counts * rng.gamma(2.0, 0.5, size=counts.shape)
 
 
-def _fpr(kind: str, bin_s: float | None) -> float:
+def _fpr(kind: str, bin_s: float | None, mixed: str = "space") -> float:
     rng = np.random.default_rng({"poisson": 3, "bursty": 7}[kind])
     n = int(DURATION_S * FS)
     states = StateSpace(
@@ -65,20 +65,31 @@ def _fpr(kind: str, bin_s: float | None) -> float:
     preprocess = (
         []
         if bin_s is None
-        else [RebinTime(bin_s=bin_s, activity_method="sum", min_fraction=1.0, drop_mixed=["b"])]
+        else [
+            RebinTime(
+                bin_s=bin_s,
+                activity_method="sum",
+                min_fraction=1.0,
+                drop_mixed=["b"],
+                mixed=mixed,
+            )
+        ]
     )
     shuffle = ShuffleConfig(
         n_shuffles=200, null={"name": "circular_shift", "min_shift_s": 10.0}, seed=1, alpha=0.05
     )
-    spec = AnalysisSpec(metric=build("metric", {"name": "auroc"}), states="b", shuffle=shuffle)
+    per_state = mixed == "state" and bin_s is not None
+    metric = build("metric", {"name": "auroc", "per_state_masks": per_state})
+    spec = AnalysisSpec(metric=metric, states="b", shuffle=shuffle)
     result = Pipeline(preprocess=preprocess, analyses=[spec]).run(session)[1].results[0]
     return float(result.shuffle.significant[:, 0].mean())
 
 
 @pytest.mark.parametrize("kind", ["poisson", "bursty"])
 @pytest.mark.parametrize("bin_s", [None, 0.5, 1.0], ids=["frames", "0.5s", "1s"])
-def test_auroc_false_positive_rate_on_bins(kind: str, bin_s: float | None) -> None:
+@pytest.mark.parametrize("mixed", ["space", "state"])
+def test_auroc_false_positive_rate_on_bins(kind: str, bin_s: float | None, mixed: str) -> None:
     # 200 cells at alpha 0.05: the upper bound is tests/test_nulls.py's (about +3 SD). The lower
     # bound is looser, since a slightly conservative test is not the failure this guards against.
-    fpr = _fpr(kind, bin_s)
+    fpr = _fpr(kind, bin_s, mixed)
     assert 0.01 <= fpr <= 0.09, fpr

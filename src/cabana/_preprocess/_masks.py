@@ -147,6 +147,65 @@ def clean_mask(
 
 
 @register("preprocess")
+class StateMasks(PreprocessStep):
+    """Per-state comparison masks ``"<states>:<state>"``, one for each state of a space.
+
+    A state's mask says which frames may enter that state's comparison of in-state
+    against reference frames; ``AUROC(per_state_masks=True)`` reads them, and
+    ``rebin_time(mixed="state")`` narrows them further on bins.  A mask that already
+    exists is ANDed with the new one.
+
+    * ``guard_s``: frames within ``guard_s`` of the state's own onsets and offsets are
+      left out, on both sides.  Smoothing spreads activity across a boundary (about
+      2 sigma for a Gaussian), so without a guard a response leaks into the reference
+      frames next to it.  Other states' edges do not cost this state any frames.
+    * ``reference``: a second state space.  The state is then compared with the frames
+      of the reference space's states only: a frame enters when it is in exactly one of
+      the state and the reference, so frames in both or in neither are left out.
+
+    Put this step after preprocessing that uses every mask (``zscore_activity``,
+    ``select_cells``): those would otherwise AND these per-state masks into everything.
+    """
+
+    name: ClassVar[str] = "state_masks"
+
+    states: str = Field(..., description="Name of the StateSpace whose states get masks.")
+    guard_s: float = Field(
+        0.0, ge=0, description="Frames this close (s) to a state's onset or offset are left out."
+    )
+    reference: str | None = Field(
+        None, description="State space whose states are each state's only reference frames."
+    )
+
+    def apply(self, session: Session) -> Session:
+        for name in (self.states, self.reference):
+            if name is not None and name not in session.states:
+                raise KeyError(f"state space {name!r} missing; available: {sorted(session.states)}")
+        ss = session.states[self.states]
+        on = np.asarray(ss.onehot, dtype=bool)
+        g = int(round(self.guard_s * session.fs))
+        ref = (
+            None
+            if self.reference is None
+            else np.asarray(session.states[self.reference].onehot, dtype=bool).any(axis=1)
+        )
+        out = session
+        for j, state in enumerate(ss.state_names):
+            keep = np.ones(session.n_time, dtype=bool)
+            if g > 0:
+                near_on = binary_dilation(on[:, j], structure=np.ones(2 * g + 1, bool))
+                near_off = binary_dilation(~on[:, j], structure=np.ones(2 * g + 1, bool))
+                keep &= ~(near_on & near_off)
+            if ref is not None:
+                keep &= on[:, j] ^ ref
+            key = f"{self.states}:{state}"
+            if key in out.masks:
+                keep &= np.asarray(out.masks[key], dtype=bool)
+            out = out.with_mask(key, keep, source=self.to_dict())
+        return out
+
+
+@register("preprocess")
 class MaskFromState(PreprocessStep):
     """Mask of frames in (or, with ``invert``, not in) some states of a state space.
 

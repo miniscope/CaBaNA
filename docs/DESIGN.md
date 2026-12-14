@@ -433,7 +433,11 @@ modules. Contract changes:
   analyses run on re-binned sessions. `drop_mixed=[space, ...]` leaves bins that
   are partly in a state of those spaces out of their `support`, so activity next
   to a behavior's start or end is not counted for it (state-vs-rest auROC on
-  short bouts).
+  short bouts). With `mixed="state"` the rule is per state: a straddling bin leaves
+  only that state's mask `"<space>:<state>"`. The `state_masks` step writes those
+  masks on frames, with `guard_s` (frames near the state's own edges, against
+  smoothing leakage) and `reference` (A against B: frames in exactly one of the two).
+  `AUROC(per_state_masks=True)` compares each state on its own mask.
 - **Activity kinds** (`deconvolved`, `dff`, `spike_counts`, `raw`, `zscored`; `zscore_activity` sets the last). `Metric.accepts_kinds` is meant to let a metric refuse a
   trace type it is not defined for, but it is currently unused: every metric
   leaves it `None`. The one real guard is in `information_content`, which

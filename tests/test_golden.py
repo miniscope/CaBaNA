@@ -110,7 +110,8 @@ def compare_result(fresh: MetricResult, gold: MetricResult) -> None:
             assert (f is None) == (g is None), f"shuffle.{k}: presence differs"
             if g is not None:
                 _assert_same(f, g, f"shuffle.{k}")
-    assert set(fresh.extras) == set(gold.extras), "extras keys differ"
+    # A metric may gain extras (e.g. AUROC's tied_pairs); the stored ones must stay unchanged.
+    assert set(gold.extras) <= set(fresh.extras), "stored extras missing"
     for k in sorted(gold.extras):
         _assert_same(fresh.extras[k], gold.extras[k], f"extras[{k}]")
     for k in STABLE_PROVENANCE:

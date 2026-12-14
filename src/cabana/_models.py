@@ -650,6 +650,7 @@ class Session(_ArrayModel):
         activity_method: Literal["sum", "mean", "auto"] = "auto",
         min_fraction: float = 0.5,
         drop_mixed: list[str] | None = None,
+        mixed: Literal["space", "state"] = "space",
     ) -> Session:
         """Re-bin every per-frame object to ``bin_s`` seconds (changes ``n_time``).
 
@@ -672,6 +673,10 @@ class Session(_ArrayModel):
           ``support``, so it counts for neither the state nor its reference.
           Without it, a bin that is 60% in a behavior counts as fully in it and the
           other 40% of activity is attributed to the behavior (and vice versa).
+          With ``mixed="state"`` the rule is per state instead: a bin partly in state
+          ``s`` is left out of mask ``"<space>:<s>"`` only (created, or ANDed with the
+          rebinned mask of that name), so a bin that straddles one state's edge still
+          counts for the other states.  ``AUROC(per_state_masks=True)`` reads these masks.
 
         ``bin_s`` is rounded to a whole number of frames (a warning is issued
         when it is not one); ``meta["rebin"]["bin_s"]`` records the actual width.
@@ -689,6 +694,9 @@ class Session(_ArrayModel):
             support or state to be True in the new bin.
         drop_mixed : list of str, optional
             State spaces whose mixed bins are removed from ``support`` (see above).
+        mixed : {"space", "state"}, default "space"
+            Whether a mixed bin leaves the whole space (``support``) or only the
+            per-state masks of the states it is mixed in.
 
         Returns
         -------
@@ -752,7 +760,13 @@ class Session(_ArrayModel):
             support = (
                 None if st.support is None else blocks(st.support).mean(axis=1) >= min_fraction
             )
-            if name in drop:
+            if name in drop and mixed == "state":
+                for j, state in enumerate(st.state_names):
+                    key = f"{name}:{state}"
+                    pure = ~((frac[:, j] > 0) & (frac[:, j] < 1))
+                    masks[key] = masks[key] & pure if key in masks else pure
+                    dropped[key] = int((~pure).sum())
+            elif name in drop:
                 pure = ~((frac > 0) & (frac < 1)).any(axis=1)
                 support = pure if support is None else support & pure
                 dropped[name] = int((~pure).sum())
