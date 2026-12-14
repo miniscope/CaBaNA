@@ -8,7 +8,7 @@ The framework is the reference for CaBaNA's methods; CaLab's Rust port checks it
 file (``crates/cabana/tests/framework_parity.rs``). It holds the framework defaults the port mirrors
 (place, auROC and PETH), seeded cases of split-half stability, of autocorrelation times, of the
 max-statistic correction, of smoothed rate maps, of held-out smoothing scores and of the place-field
-ratio, each with the framework's outputs. Regenerate it after a
+ratio and of per-state auROC masks, each with the framework's outputs. Regenerate it after a
 framework change the port should follow, and commit it in CaLab with the framework commit it names.
 """
 
@@ -23,7 +23,16 @@ from pathlib import Path
 import numpy as np
 import yaml
 
-from cabana import AUROC, PETH, InformationContent, PlaceFields, Session, SplitHalfStability
+from cabana import (
+    AUROC,
+    PETH,
+    InformationContent,
+    PlaceFields,
+    RebinTime,
+    Session,
+    SplitHalfStability,
+    build,
+)
 from cabana._kernels import rate_map
 from cabana._metrics._events import event_onsets
 from cabana._nulls import CovariateMatchedShift, _dilate, _free_starts, draw_shifts
@@ -263,6 +272,84 @@ def free_onset_cases() -> list:
     return out
 
 
+def auroc_state_mask_cases() -> dict:
+    """Seeded sparse events and two overlapping behaviors at 10 Hz, compared on the framework's
+    per-state masks (``state_masks`` guard and reference, ``rebin_time(mixed="state")``,
+    ``AUROC(per_state_masks=True)``): values, values under shifts, group sizes and ``tied_pairs``.
+    Each vs rest compares A and B with all other frames; a pair compares A with B."""
+    rng = np.random.default_rng(31)
+    n, fs = 600, 10.0
+    a, b = bouts(rng, n, 25), bouts(rng, n, 30)
+    act = rng.poisson(0.15, (3, n)) * rng.gamma(2.0, 0.5, (3, n))
+    act[0] += rng.poisson(0.6, n) * a  # responds to A
+    act[1] += rng.poisson(0.6, n) * b  # responds to B; the third cell is untuned
+    act = act.round(2)  # sparse: most frames are tied zeros
+
+    def space(name: str, cols: list[np.ndarray], names: list[str]) -> StateSpace:
+        onehot = np.stack(cols, axis=1)
+        return StateSpace(
+            name=name, onehot=onehot, state_names=names, kind="bouts", exclusive=False
+        )
+
+    out = []
+    for name, guard_s, bin_s, pair in [
+        ("bins", 0.0, 0.5, False),
+        ("guard", 0.3, 0.0, False),
+        ("guard with bins", 0.3, 0.5, False),
+        ("A vs B", 0.0, 0.0, True),
+        ("A vs B, guard with bins", 0.3, 0.5, True),
+    ]:
+        states = (
+            {"x": space("x", [a], ["A"]), "ref": space("ref", [b], ["B"])}
+            if pair
+            else {"x": space("x", [a, b], ["A", "B"])}
+        )
+        s = Session(
+            activity=act, t=np.arange(n) / fs, fs=fs, cell_ids=["0", "1", "2"], states=states
+        )
+        step = {"name": "state_masks", "states": "x", "guard_s": guard_s}
+        s = build("preprocess", {**step, **({"reference": "ref"} if pair else {})}).apply(s)
+        if bin_s:
+            s = RebinTime(
+                bin_s=bin_s,
+                activity_method="sum",
+                min_fraction=1.0,
+                drop_mixed=["x"],
+                mixed="state",
+            ).apply(s)
+        metric = AUROC(per_state_masks=True)
+        metric.configure(s, "x")
+        sp, mask = s.states["x"], np.ones(s.n_time, dtype=bool)
+        shifts = rng.integers(1, s.n_time, size=6)
+        null = metric.compute_shifted(s.activity, sp, mask, s.fs, shifts)
+        extras = metric.extras(s.activity, sp, mask, s.fs)
+        kept = np.stack([s.masks[f"x:{k}"] for k in sp.state_names], axis=1)
+        out.append(
+            {
+                "name": name,
+                "guard_s": guard_s,
+                "time_bin_s": bin_s,
+                "pair": pair,
+                "shifts": shifts.tolist(),
+                # per comparison, per cell (and per shift)
+                "auroc": [nan_to_none(c) for c in metric.compute(s.activity, sp, mask, s.fs).T],
+                "null": [[nan_to_none(null[i, :, j]) for i in range(len(shifts))] for j in
+                         range(sp.n_states)],
+                "n_pos": extras["n_in_state"].tolist(),
+                "n_neg": (kept.sum(axis=0) - extras["n_in_state"]).tolist(),
+                "tied_pairs": [nan_to_none(c) for c in extras["tied_pairs"].T],
+            }
+        )  # fmt: skip
+    return {
+        "fs_hz": fs,
+        "min_group_s": AUROC().min_s,
+        "a": a.astype(int).tolist(),
+        "b": b.astype(int).tolist(),
+        "activity": act.tolist(),
+        "cases": out,
+    }
+
+
 def autocorrelation_cases() -> dict:
     """Seeded series, some with masked frames, and the framework's autocorrelation times."""
     rng = np.random.default_rng(3)
@@ -438,6 +525,7 @@ def main(out: Path) -> None:
         "peth_band": peth_band_case(),
         "speed_balance": speed_balance_case(),
         "free_onsets": free_onset_cases(),
+        "auroc_state_masks": auroc_state_mask_cases(),
         "rate_maps": rate_map_cases(),
         "place_session": place_session_case(),
         "stability": [
