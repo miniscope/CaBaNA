@@ -15,8 +15,11 @@ export const TARGET_ZERO_FRACTION = 0.25;
  * just before and after the bout count for it; a third did not).
  */
 export const MAX_BOUT_SHARE = 1 / 3;
-/** A bin counts as in a behavior (or as included) when at least this share of its frames is. */
-export const BIN_MIN_FRACTION = 0.5;
+/**
+ * A bin counts as in a behavior (or as included) only when all of its frames are, so a kept bin never
+ * sums events from frames that frame selection left out (CaLab's rule too).
+ */
+export const BIN_MIN_FRACTION = 1;
 
 export interface BinInput {
   /** cell * frames + frame */
@@ -34,8 +37,8 @@ export interface BinInput {
 export const framesPerBin = (binS: number, fs: number) => Math.max(1, roundHalfEven(binS * fs));
 
 /**
- * `Session.rebin(bin_s, "sum", 0.5, drop_mixed=[...])`: events summed per bin; each behavior row, and
- * the mask, on when at least half of the bin's frames are; speed averaged over its finite values.
+ * `Session.rebin(bin_s, "sum", 1, drop_mixed=[...])`: events summed per bin; each behavior row, and
+ * the mask, on when every frame of the bin is; speed averaged over its finite values.
  * Bins that are partly in one of `mixedRows` (the compared behaviors) are left out (mask 0), so
  * activity just before or after a bout is not counted for it or for its reference. Frames that do
  * not fill a last bin are dropped.

@@ -39,7 +39,7 @@ function session(cells: number, rateHz: number, dense = false): BinInput {
 }
 
 describe('rebinAuroc', () => {
-  it('sums events and keeps a behavior in bins it fills at least half of', () => {
+  it('sums events and keeps a behavior, and the mask, only in bins they fill', () => {
     const m: BinInput = {
       neural: Float32Array.from([1, 0, 2, 0, 0, 3, 0]),
       cells: 1,
@@ -47,7 +47,7 @@ describe('rebinAuroc', () => {
       fs: 10,
       behaviors: Uint8Array.from([1, 1, 1, 0, 0, 0, 1]),
       nBehaviors: 1,
-      mask: Uint8Array.from([1, 1, 0, 0, 1, 1, 1]),
+      mask: Uint8Array.from([1, 1, 1, 0, 1, 1, 1]),
       speed: Float64Array.from([1, 3, NaN, 5, 2, 2, 9]),
     };
     const b = rebinAuroc(m, 0.2); // 2 frames per bin, the 7th frame is dropped
@@ -55,7 +55,7 @@ describe('rebinAuroc', () => {
     expect(b.frames).toBe(3);
     expect(b.fs).toBe(5);
     expect(Array.from(b.neural)).toEqual([1, 2, 3]);
-    expect(Array.from(b.behaviors)).toEqual([1, 1, 0]);
+    expect(Array.from(b.behaviors)).toEqual([1, 0, 0]);
     expect(Array.from(b.mask)).toEqual([1, 0, 1]);
     expect(Array.from(b.speed!)).toEqual([2, 5, 2]);
   });

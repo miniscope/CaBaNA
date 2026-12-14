@@ -101,10 +101,10 @@ function TimeBin(): JSX.Element {
           time bins first lets auROC reflect the size of the response. Significance is tested the
           same way either way (circular shifts, now in whole bins). A bin that is only partly in a
           compared behavior is left out of both groups, so activity just before or after a bout is
-          not counted for it; a bin counts as included when at least half of its frames are. Keep
-          bins well inside the bouts: the longer the bin, the more bins straddle a bout's start or
-          end and are left out. The suggestion is the shortest bin in which a typical cell is zero
-          in at most a quarter of the bins, no longer than a third of the shortest typical bout. The
+          not counted for it; a bin counts as included only when all of its frames are. Keep bins
+          well inside the bouts: the longer the bin, the more bins straddle a bout's start or end
+          and are left out. The suggestion is the shortest bin in which a typical cell is zero in at
+          most a quarter of the bins, no longer than a third of the shortest typical bout. The
           minimum of 20 frames per group then counts bins.
         </InfoTip>
       </div>

@@ -129,7 +129,7 @@ export function aurocPipeline(
                 name: 'rebin_time',
                 bin_s: s.binS,
                 activity_method: 'sum',
-                min_fraction: 0.5,
+                min_fraction: 1, // a bin counts only when every frame is included (lib/auroc-bin.ts)
                 // Bins partly in a compared behavior count for neither side (lib/auroc-bin.ts).
                 drop_mixed: ['auroc_target'],
               },

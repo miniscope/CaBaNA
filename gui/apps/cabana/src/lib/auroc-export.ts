@@ -64,7 +64,7 @@ export function aurocMetadata(out: AurocOutcome) {
     time_bin: {
       mode: s.binMode,
       bin_s: s.binMode !== 'off' && s.binS > 0 ? s.binS : null,
-      rule: 'events summed per bin; a bin partly in a compared behavior is left out of both groups; a bin is included when at least half of its frames are',
+      rule: 'events summed per bin; a bin partly in a compared behavior is left out of both groups; a bin is included only when all of its frames are',
     },
     frame_selection: {
       speed_filter: s.speedFilter,
