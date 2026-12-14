@@ -3,7 +3,7 @@
 // pytest compares the default output with `recipe_pipeline` so the two cannot drift apart. The
 // Place cells and auROC pages run them on the framework engine (lib/engine.ts says when not).
 
-import type { AurocSettings } from '../auroc-run.ts';
+import { pairIndexes, type AurocSettings } from '../auroc-run.ts';
 import type { DEFAULT_PLACE_SETTINGS } from '../place-run.ts';
 import { commonSteps, type CommonInput } from './pipeline.ts';
 
@@ -78,7 +78,13 @@ export function placePipeline(
   };
 }
 
-/** auROC of each behavior against all other frames. Behavior A against B stays on the browser engine until masks reproduce it. */
+/**
+ * auROC of each behavior against all other frames, or of behavior A against behavior B (a second state
+ * space `auroc_ref` is its reference). Every behavior is compared on its own mask (`per_state_masks`):
+ * smoothing adds a `state_masks` guard of 2 sigma around each behavior's own edges, A against B adds the
+ * reference (frames in exactly one of A and B), and time bins use `mixed: 'state'`, so a bin straddling
+ * one behavior's edge is left out for that behavior only. Without any of these the metric is the plain one.
+ */
 export function aurocPipeline(
   s: AurocSettings,
   common: CommonInput,
@@ -105,42 +111,65 @@ export function aurocPipeline(
     : undefined;
   const shuffle = cellShift(s.minShiftS, s.nShuffles, s.seed, s.alpha, s.correction, nullSpec);
   const problems = [...steps.problems];
-  if (s.compare === 'behavior')
-    problems.push('Behavior A against behavior B runs on the browser engine for now.');
-  if (selected.length < 1) problems.push('Select at least one behavior.');
+  const pair = s.compare === 'behavior' && labels.length >= 2;
+  if (!pair && selected.length < 1) problems.push('Select at least one behavior.');
+  const [a, b] = pair ? pairIndexes({ labels }, s) : [-1, -1];
+  const toStates = (behaviors: string[], output: string) => ({
+    name: 'bouts_to_states',
+    source: behaviorSource,
+    behaviors,
+    exclusive: false,
+    output,
+  });
+  const guardS = 2 * common.eventSigmaS; // smoothing spreads a response about 2 sigma past an edge
+  const binned = s.binMode !== 'off' && s.binS > 0;
+  const masked = pair || guardS > 0;
   return {
     pipeline: {
       transforms: [
         ...steps.transforms,
-        {
-          name: 'bouts_to_states',
-          source: behaviorSource,
-          behaviors: selected,
-          exclusive: false,
-          output: 'auroc_target',
-        },
+        ...(pair
+          ? [toStates([labels[a]], 'auroc_target'), toStates([labels[b]], 'auroc_ref')]
+          : [toStates(selected, 'auroc_target')]),
       ],
-      // Optional time bins last, after the steps that build the states and masks (`Session.rebin`).
-      preprocess:
-        s.binMode !== 'off' && s.binS > 0
+      // Per-behavior masks, then optional time bins last (`Session.rebin`), after the steps that build the states and masks.
+      preprocess: [
+        ...steps.preprocess,
+        ...(masked
           ? [
-              ...steps.preprocess,
+              {
+                name: 'state_masks',
+                states: 'auroc_target',
+                ...(pair && { reference: 'auroc_ref' }),
+                guard_s: guardS,
+              },
+            ]
+          : []),
+        ...(binned
+          ? [
               {
                 name: 'rebin_time',
                 bin_s: s.binS,
                 activity_method: 'sum',
                 min_fraction: 1, // a bin counts only when every frame is included (lib/auroc-bin.ts)
-                // Bins partly in a compared behavior count for neither side (lib/auroc-bin.ts).
+                // A bin partly in a behavior is left out for that behavior only (lib/auroc-bin.ts).
                 drop_mixed: ['auroc_target'],
+                mixed: 'state',
               },
             ]
-          : steps.preprocess,
+          : []),
+      ],
       // The framework's automatic timescale acts on circular shifts only; speed matching keeps `min_shift_s`.
       selectors: s.shiftAuto && !speedMatched ? [{ name: 'auto_null_timescale' }] : [],
       analyses: [
         {
           name: 'auroc',
-          metric: { name: 'auroc', min_s: 1, min_frames: null },
+          metric: {
+            name: 'auroc',
+            min_s: 1,
+            min_frames: null,
+            ...(masked || binned ? { per_state_masks: true } : {}),
+          },
           states: 'auroc_target',
           ...(s.speedFilter && { masks: ['speed'] }),
           shuffle,

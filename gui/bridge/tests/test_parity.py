@@ -33,6 +33,7 @@ def _results(zip_path: Path) -> dict[str, dict[str, np.ndarray]]:
     [
         ("place-cells", "simulated_open_field", "place", {"information", "stability", "fields"}),
         ("auroc-circular", "simulated_social_interaction", "auroc", {"auroc"}),
+        ("auroc-pair", "simulated_social_interaction", "auroc", {"auroc"}),
     ],
 )
 def test_bridge_and_cli_agree_bit_for_bit(bridge, project, spec, example, analysis, names):

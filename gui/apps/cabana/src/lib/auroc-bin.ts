@@ -31,23 +31,29 @@ export interface BinInput {
   behaviors: Uint8Array;
   nBehaviors: number;
   mask: Uint8Array;
+  /** behavior * frames + frame, 1 = usable for that behavior (see `AurocInput.behaviorMask`). */
+  behaviorMask?: Uint8Array;
   speed?: Float64Array;
 }
 
 export const framesPerBin = (binS: number, fs: number) => Math.max(1, roundHalfEven(binS * fs));
 
 /**
- * `Session.rebin(bin_s, "sum", 1, drop_mixed=[...])`: events summed per bin; each behavior row, and
- * the mask, on when every frame of the bin is; speed averaged over its finite values.
- * Bins that are partly in one of `mixedRows` (the compared behaviors) are left out (mask 0), so
- * activity just before or after a bout is not counted for it or for its reference. Frames that do
- * not fill a last bin are dropped.
+ * `Session.rebin(bin_s, "sum", 1, drop_mixed=[...], mixed="state")`: events summed per bin; each
+ * behavior row, and the shared mask, on when every frame of the bin is; speed averaged over its
+ * finite values. The shared mask keeps bins that are partly in a compared behavior. Instead, each
+ * behavior in `mixedRows` gets a per-behavior mask (`behaviorMask`, one row per behavior) that is 0
+ * in the bins where it covers some but not all frames, and a bin counts in a behavior's mask only
+ * when the incoming `behaviorMask` (if any) is 1 on every frame of it. A bin that straddles one
+ * behavior's edge therefore still counts for the others. `mixed[r]` is the number of bins dropped
+ * from row r by the straddling rule (0 for rows not in `mixedRows`). Frames that do not fill a last
+ * bin are dropped. Without `mixedRows` and an incoming `behaviorMask` there is no `behaviorMask`.
  */
 export function rebinAuroc<T extends BinInput>(
   m: T,
   binS: number,
   mixedRows: number[] = [],
-): T & { k: number; mixed: number } {
+): T & { k: number; mixed: number[] } {
   const k = framesPerBin(binS, m.fs);
   const n = Math.floor(m.frames / k);
   if (n < 2) throw new Error('The time bin is too long: fewer than two bins would remain.');
@@ -66,18 +72,26 @@ export function rebinAuroc<T extends BinInput>(
   const behaviors = new Uint8Array(m.nBehaviors * n);
   for (let r = 0; r < m.nBehaviors; r++)
     for (let b = 0; b < n; b++) behaviors[r * n + b] = share(m.behaviors, r * m.frames, b);
-  const isMixed = (b: number) =>
-    mixedRows.some((r) => {
-      let on = 0;
-      for (let j = 0; j < k; j++) on += m.behaviors[r * m.frames + b * k + j] ? 1 : 0;
-      return on > 0 && on < k;
-    });
-  let mixed = 0;
-  const mask = Uint8Array.from({ length: n }, (_, b) => {
-    if (!isMixed(b)) return share(m.mask, 0, b);
-    mixed++;
-    return 0;
-  });
+  const isMixed = (r: number, b: number) => {
+    let on = 0;
+    for (let j = 0; j < k; j++) on += m.behaviors[r * m.frames + b * k + j] ? 1 : 0;
+    return on > 0 && on < k;
+  };
+  const mixed = new Array<number>(m.nBehaviors).fill(0);
+  let behaviorMask: Uint8Array | undefined;
+  if (m.behaviorMask || mixedRows.length) {
+    behaviorMask = new Uint8Array(m.nBehaviors * n).fill(1);
+    for (let r = 0; r < m.nBehaviors; r++)
+      for (let b = 0; b < n; b++) {
+        let keep = m.behaviorMask ? share(m.behaviorMask, r * m.frames, b) : 1;
+        if (mixedRows.includes(r) && isMixed(r, b)) {
+          mixed[r]++;
+          keep = 0;
+        }
+        behaviorMask[r * n + b] = keep;
+      }
+  }
+  const mask = Uint8Array.from({ length: n }, (_, b) => share(m.mask, 0, b));
   let speed: Float64Array | undefined;
   if (m.speed) {
     speed = new Float64Array(n);
@@ -94,7 +108,40 @@ export function rebinAuroc<T extends BinInput>(
       speed[b] = c ? s / c : NaN;
     }
   }
-  return { ...m, neural, behaviors, mask, speed, frames: n, fs: m.fs / k, k, mixed };
+  return { ...m, neural, behaviors, mask, behaviorMask, speed, frames: n, fs: m.fs / k, k, mixed };
+}
+
+/**
+ * Per-behavior guard masks, behavior * frames + frame (1 = kept): the framework's `state_masks`
+ * guard. With g = round(guardS * fs), frame t is left out of behavior b's mask when, within
+ * [t - g, t + g] (clipped to the recording), there is both a frame in b and a frame not in b, so
+ * frames near b's own onsets and offsets go, on both sides, and other behaviors' edges cost b
+ * nothing. Smoothing spreads a response about 2 sigma across an edge, so `guardS` is 2 sigma.
+ * All ones when g is 0.
+ */
+export function guardMasks(
+  behaviors: Uint8Array,
+  nBehaviors: number,
+  frames: number,
+  fs: number,
+  guardS: number,
+): Uint8Array {
+  const out = new Uint8Array(nBehaviors * frames).fill(1);
+  const g = roundHalfEven(guardS * fs);
+  if (g <= 0) return out;
+  // prefix[i] = frames in the behavior among the first i, so a window count is a difference
+  const prefix = new Int32Array(frames + 1);
+  for (let r = 0; r < nBehaviors; r++) {
+    for (let t = 0; t < frames; t++)
+      prefix[t + 1] = prefix[t] + (behaviors[r * frames + t] ? 1 : 0);
+    for (let t = 0; t < frames; t++) {
+      const lo = Math.max(0, t - g);
+      const hi = Math.min(frames, t + g + 1);
+      const on = prefix[hi] - prefix[lo];
+      if (on > 0 && on < hi - lo) out[r * frames + t] = 0;
+    }
+  }
+  return out;
 }
 
 /** Median length (frames) of the runs of included frames inside behavior row `r`; 0 without any. */

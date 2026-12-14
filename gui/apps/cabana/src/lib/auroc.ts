@@ -20,6 +20,14 @@ export interface AurocInput {
   nBehaviors: number;
   /** 1 for frames included in the analysis (the Preprocess selection). */
   mask: Uint8Array;
+  /**
+   * Optional per-behavior comparison masks, behavior * frames + frame (1 = usable for that behavior).
+   * Behavior b is then compared only on the frames where `mask` and its own row are both 1: counts,
+   * the minimum group size, observed and shifted auROC all use that. Without it every behavior uses
+   * `mask`. The automatic minimum shift and speed matching keep using the shared `mask`, as the
+   * framework's `auto_null_timescale` and `covariate_matched_shift` do.
+   */
+  behaviorMask?: Uint8Array;
 }
 
 /** Minimum included time per group, as `AUROC.min_s` in the framework. */
@@ -48,8 +56,30 @@ export function behaviorFrames(
   return out;
 }
 
-/** Frames in each behavior (`n1`) and outside it (`n0`) among the included frames. */
+/** The input of behavior `b` alone, on the frames its own mask leaves in (`m.mask` AND its `behaviorMask` row). */
+function singleBehavior(m: AurocInput, b: number): AurocInput {
+  const own = m.behaviorMask!.subarray(b * m.frames, (b + 1) * m.frames);
+  return {
+    ...m,
+    behaviors: behaviorRow(m, b),
+    nBehaviors: 1,
+    mask: m.mask.map((v, t) => v & own[t]),
+    behaviorMask: undefined,
+  };
+}
+
+/** Frames in each behavior (`n1`) and outside it (`n0`) among the included frames (of its own mask, if it has one). */
 export function frameCounts(m: AurocInput): { n1: Float64Array; n0: Float64Array } {
+  if (m.behaviorMask) {
+    const n1 = new Float64Array(m.nBehaviors);
+    const n0 = new Float64Array(m.nBehaviors);
+    for (let b = 0; b < m.nBehaviors; b++) {
+      const one = frameCounts(singleBehavior(m, b));
+      n1[b] = one.n1[0];
+      n0[b] = one.n0[0];
+    }
+    return { n1, n0 };
+  }
   let kept = 0;
   for (let t = 0; t < m.frames; t++) kept += m.mask[t];
   const n1 = new Float64Array(m.nBehaviors);
@@ -92,6 +122,15 @@ export function aurocFromRankSum(r1: number, n1: number, n0: number, minFrames: 
  * `minFrames` included frames inside or outside it. Excluded frames are left out entirely.
  */
 export function observedAuroc(m: AurocInput, minFrames = minGroupSamples(m.fs)): Float64Array {
+  if (m.behaviorMask) {
+    const nb = m.nBehaviors;
+    const out = new Float64Array(m.cells * nb);
+    for (let b = 0; b < nb; b++) {
+      const one = observedAuroc(singleBehavior(m, b), minFrames);
+      for (let c = 0; c < m.cells; c++) out[c * nb + b] = one[c];
+    }
+    return out;
+  }
   const { n1, n0 } = frameCounts(m);
   const kept: number[] = [];
   for (let t = 0; t < m.frames; t++) if (m.mask[t]) kept.push(t);
@@ -148,6 +187,15 @@ export function shiftedAurocCell(
   shifts: ArrayLike<number>,
   minFrames = minGroupSamples(m.fs),
 ): Float64Array {
+  if (m.behaviorMask) {
+    const nb = m.nBehaviors;
+    const out = new Float64Array(shifts.length * nb);
+    for (let b = 0; b < nb; b++) {
+      const one = shiftedAurocCell(singleBehavior(m, b), c, shifts, minFrames);
+      for (let i = 0; i < shifts.length; i++) out[i * nb + b] = one[i];
+    }
+    return out;
+  }
   const { frames: n, nBehaviors: nb } = m;
   const { n1, n0 } = frameCounts(m);
   const x = row(m, c);
@@ -294,7 +342,8 @@ export interface AurocMinShift {
  * `auto_null_timescale` for auROC: 3 times the longer of the neural and the behavior
  * autocorrelation time, at least 5 s and at most a quarter of the recording. The neural time is
  * the median over cells; the behavior time is the average over behaviors of the autocorrelation
- * time of "is the animal in this behavior", weighted by the included frames in it.
+ * time of "is the animal in this behavior", weighted by the included frames in it. Uses the shared
+ * mask, not the per-behavior masks (the framework's selector does the same).
  */
 export function selectAurocMinShift(m: AurocInput, maxLagS = 60): AurocMinShift {
   const taus: number[] = [];
@@ -310,7 +359,7 @@ export function selectAurocMinShift(m: AurocInput, maxLagS = 60): AurocMinShift 
       : (taus[mid - 1] + taus[mid]) / 2
     : NaN;
 
-  const { n1 } = frameCounts(m);
+  const { n1 } = frameCounts({ ...m, behaviorMask: undefined }); // shared mask, as the framework
   let wsum = 0;
   let tsum = 0;
   for (let b = 0; b < m.nBehaviors; b++) {
@@ -360,6 +409,6 @@ export function analyzeAuroc(
   return { observed, pRaw, pAdj };
 }
 
-/** The behaviors speed matching can use (at least `minFrames` included frames) for this input. */
+/** The behaviors speed matching can use (at least `minFrames` included frames) for this input; shared mask, as the framework. */
 export const matchGroupsOf = (m: AurocInput, minFrames: number) =>
   matchGroups(m.behaviors, m.nBehaviors, m.mask, minFrames);

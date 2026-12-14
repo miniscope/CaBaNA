@@ -31,7 +31,7 @@ import { rangeIssue, type Range } from './ranges.ts';
 import { runDeps, type Uses } from './run-deps.ts';
 import { saveBrowserRun } from './browser-records.ts';
 import { aurocCsv, aurocMetadata } from './auroc-export.ts';
-import { rebinAuroc, suggestAurocBin } from './auroc-bin.ts';
+import { guardMasks, rebinAuroc, suggestAurocBin } from './auroc-bin.ts';
 
 /** Behaviors to leave out when the panel first opens: those not marked measured (a preselection only). */
 export const aurocPreselected = (labels: string[]) =>
@@ -365,7 +365,7 @@ function submit<T>(
 
 /** The two behaviors of a behavior-against-behavior comparison: the chosen ones, else the first two. */
 export function pairIndexes(
-  data: AurocData,
+  data: Pick<AurocData, 'labels'>,
   cfg: Pick<AurocSettings, 'pairA' | 'pairB'>,
 ): [number, number] {
   const a = Math.max(0, data.labels.indexOf(cfg.pairA));
@@ -374,32 +374,69 @@ export function pairIndexes(
 }
 
 type PlanSettings = Pick<AurocSettings, 'compare' | 'pairA' | 'pairB' | 'unselected'> &
-  Partial<Pick<AurocSettings, 'binMode' | 'binS'>>;
+  Partial<Pick<AurocSettings, 'binMode' | 'binS'>> & {
+    /** Seconds left out on both sides of each behavior's own edges; default 2 sigma of the Preprocess event smoothing. */
+    guardS?: number;
+  };
+
+/** Rows `rows` of a per-behavior mask with `frames` columns, as a new array. */
+const pickRows = (mask: Uint8Array, frames: number, rows: number[]) =>
+  Uint8Array.from(
+    { length: rows.length * frames },
+    (_, i) => mask[rows[Math.floor(i / frames)] * frames + (i % frames)],
+  );
 
 /**
  * What one run tests: the input, a label and frame counts for each row, and the behavior compared against.
  * Against all other frames, each selected behavior is a row on the Preprocess frame selection. Against another
  * behavior, there is one row (A against B) on the frames in exactly one of the two; frames in neither are left out.
+ * Each row has its own comparison mask (`behaviorMask`): the frames near the behavior's own edges are left out
+ * when the events are smoothed (guard, `guardMasks`), A against B keeps only the frames in exactly one of the two,
+ * and a bin that straddles the behavior's edge is left out for that behavior only (`rebinAuroc`).
+ * The shared mask stays the frame selection.
  */
 export function aurocPlan(data: AurocData, cfg: PlanSettings) {
   const binS = aurocBinOf(cfg);
+  const pair = cfg.compare === 'behavior' && data.labels.length >= 2;
+  const nb = data.labels.length;
+  const [pa, pb] = pair ? pairIndexes(data, cfg) : [-1, -1];
+  // Frame-level per-behavior masks: the guard, and for A against B the frames in exactly one of the two.
+  const guardS = cfg.guardS ?? 2 * prep.eventSigmaS;
+  let full: Uint8Array | undefined =
+    guardS > 0 ? guardMasks(data.behaviors, nb, data.frames, data.fs, guardS) : undefined;
+  if (pair) {
+    full ??= new Uint8Array(nb * data.frames).fill(1);
+    for (let t = 0; t < data.frames; t++)
+      if (data.behaviors[pa * data.frames + t] === data.behaviors[pb * data.frames + t])
+        full[pa * data.frames + t] = 0;
+  }
   // Binned: every count below is in bins, and the run tests bins instead of frames.
-  if (binS)
-    data = rebinAuroc({ ...data, nBehaviors: data.labels.length }, binS, comparedRows(data, cfg));
+  if (binS) {
+    const binned = rebinAuroc(
+      { ...data, nBehaviors: nb, behaviorMask: full },
+      binS,
+      pair ? [pa] : comparedRows(data, cfg),
+    );
+    data = binned;
+    full = binned.behaviorMask;
+  }
   const { frames } = data;
   const row = (b: number) => data.behaviors.subarray(b * frames, (b + 1) * frames);
   const base = { neural: data.neural, cells: data.cells, frames, fs: data.fs };
-  if (cfg.compare === 'behavior' && data.labels.length >= 2) {
-    const [a, b] = pairIndexes(data, cfg);
-    const [ra, rb] = [row(a), row(b)];
-    const mask = data.mask.map((m, t) => (m && ra[t] !== rb[t] ? 1 : 0));
-    const rows = Uint8Array.from(ra);
-    const input: AurocInput = { ...base, behaviors: rows, nBehaviors: 1, mask };
+  if (pair) {
+    const rows = Uint8Array.from(row(pa));
+    const input: AurocInput = {
+      ...base,
+      behaviors: rows,
+      nBehaviors: 1,
+      mask: data.mask,
+      behaviorMask: full && pickRows(full, frames, [pa]),
+    };
     const { n1, n0 } = frameCounts(input);
-    const { duration, bouts } = data.info[a];
+    const { duration, bouts } = data.info[pa];
     const info = [
       {
-        label: `${data.labels[a]} vs ${data.labels[b]}`,
+        label: `${data.labels[pa]} vs ${data.labels[pb]}`,
         duration,
         bouts,
         during: n1[0],
@@ -410,7 +447,7 @@ export function aurocPlan(data: AurocData, cfg: PlanSettings) {
       input,
       labels: [info[0].label],
       info,
-      against: data.labels[b],
+      against: data.labels[pb],
       speed: data.speed,
       binS,
       eligible: data.mask,
@@ -419,7 +456,13 @@ export function aurocPlan(data: AurocData, cfg: PlanSettings) {
   const idx = data.labels.flatMap((l, i) => (cfg.unselected.includes(l) ? [] : [i]));
   const rows = new Uint8Array(idx.length * frames);
   idx.forEach((b, j) => rows.set(row(b), j * frames));
-  const input: AurocInput = { ...base, behaviors: rows, nBehaviors: idx.length, mask: data.mask };
+  const input: AurocInput = {
+    ...base,
+    behaviors: rows,
+    nBehaviors: idx.length,
+    mask: data.mask,
+    behaviorMask: full && pickRows(full, frames, idx),
+  };
   const { n1, n0 } = frameCounts(input);
   return {
     input,

@@ -143,9 +143,39 @@ describe('place cell and auROC specs (framework engine, not yet used by the page
       (aurocPipeline({ ...DEFAULT_AUROC_SETTINGS, binMode, binS }, common, 'social_epochs', social).pipeline.preprocess as { name: string }[]).at(-1);
     expect(rebin('off', 0.5)?.name).not.toBe('rebin_time');
     expect(rebin('auto', 0)?.name).not.toBe('rebin_time');
-    expect(rebin('manual', 0.5)).toEqual({ name: 'rebin_time', bin_s: 0.5, activity_method: 'sum', min_fraction: 1, drop_mixed: ['auroc_target'] });
+    expect(rebin('manual', 0.5)).toEqual({ name: 'rebin_time', bin_s: 0.5, activity_method: 'sum', min_fraction: 1, drop_mixed: ['auroc_target'], mixed: 'state' });
   });
-  it('auROC behavior A against B is reported as not on the framework engine yet', () => {
-    expect(aurocPipeline({ ...DEFAULT_AUROC_SETTINGS, compare: 'behavior' }, common, 'social_epochs', social).problems[0]).toMatch(/browser engine/);
+  const auroc = (settings: Partial<typeof DEFAULT_AUROC_SETTINGS>, sigma = 0) =>
+    aurocPipeline({ ...DEFAULT_AUROC_SETTINGS, ...settings }, { ...common, eventSigmaS: sigma }, 'social_epochs', social);
+  const stepNames = (b: ReturnType<typeof auroc>) => (b.pipeline.preprocess as { name: string }[]).map((x) => x.name);
+  const metricOf = (b: ReturnType<typeof auroc>) => (b.pipeline.analyses as { metric: object }[])[0].metric;
+  it('auROC with smoothing adds a guard of two sigma, and per-state masks', async () => {
+    const built = auroc({}, 0.25);
+    expect(stepNames(built)).toEqual(['smooth_activity', 'state_masks']);
+    expect((built.pipeline.preprocess as object[]).at(-1)).toEqual({ name: 'state_masks', states: 'auroc_target', guard_s: 0.5 });
+    expect(metricOf(built)).toMatchObject({ per_state_masks: true });
+    await snap('auroc-smoothed', built);
+    const both = auroc({ binMode: 'manual', binS: 0.5 }, 0.25);
+    expect(stepNames(both)).toEqual(['smooth_activity', 'state_masks', 'rebin_time']);
+    await snap('auroc-smoothed-binned', both);
+  });
+  it('auROC binned run has per-state masks; a plain run keeps the plain metric', async () => {
+    const binned = auroc({ binMode: 'manual', binS: 0.5 });
+    expect(stepNames(binned)).toEqual(['rebin_time']);
+    expect(metricOf(binned)).toMatchObject({ per_state_masks: true });
+    await snap('auroc-binned', binned);
+    expect(metricOf(auroc({}))).toEqual({ name: 'auroc', min_s: 1, min_frames: null });
+  });
+  it('auROC behavior A against B: two state spaces, the reference, per-state masks', async () => {
+    const built = auroc({ compare: 'behavior', pairA: social[1], pairB: social[0] });
+    expect(built.problems).toEqual([]);
+    const transforms = built.pipeline.transforms as { name: string; behaviors?: string[]; output?: string }[];
+    expect(transforms.filter((t) => t.name === 'bouts_to_states').map((t) => [t.behaviors, t.output])).toEqual([
+      [[social[1]], 'auroc_target'],
+      [[social[0]], 'auroc_ref'],
+    ]);
+    expect(built.pipeline.preprocess).toEqual([{ name: 'state_masks', states: 'auroc_target', reference: 'auroc_ref', guard_s: 0 }]);
+    expect(metricOf(built)).toMatchObject({ per_state_masks: true });
+    await snap('auroc-pair', built);
   });
 });

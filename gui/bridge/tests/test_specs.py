@@ -18,6 +18,10 @@ CASES = [
     ("place-cells", "simulated_open_field"),
     ("auroc-circular", "simulated_social_interaction"),
     ("auroc-speed-matched", "simulated_social_interaction"),
+    ("auroc-binned", "simulated_social_interaction"),
+    ("auroc-smoothed", "simulated_social_interaction"),
+    ("auroc-smoothed-binned", "simulated_social_interaction"),
+    ("auroc-pair", "simulated_social_interaction"),
 ]
 
 
@@ -94,6 +98,9 @@ def test_default_auroc_spec_matches_recipe():
     spec = json.loads((SPECS / "auroc-circular.json").read_text())["pipeline"]
     recipe = cabana.recipe_pipeline("social", states="social").to_dict()
     mine, theirs = spec["analyses"][0], recipe["analyses"][0]
+    # The GUI's smoothing adds a state_masks guard, and the metric then reads the per-state masks.
+    guarded = any(s["name"] == "state_masks" for s in spec["preprocess"])
+    assert mine["metric"].pop("per_state_masks", False) == guarded
     assert mine["metric"] == theirs["metric"]
     assert mine["shuffle"]["correction"] == theirs["shuffle"]["correction"] == "max_stat"
 

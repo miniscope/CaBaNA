@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  guardMasks,
   medianBoutFrames,
   rebinAuroc,
   suggestAurocBin,
@@ -59,7 +60,7 @@ describe('rebinAuroc', () => {
     expect(Array.from(b.mask)).toEqual([1, 0, 1]);
     expect(Array.from(b.speed!)).toEqual([2, 5, 2]);
   });
-  it('leaves out bins that are partly in a compared behavior', () => {
+  it('leaves a bin that is partly in a behavior out of that behavior only', () => {
     const m: BinInput = {
       neural: Float32Array.from([1, 0, 2, 0, 0, 3, 4, 4]),
       cells: 1,
@@ -71,13 +72,52 @@ describe('rebinAuroc', () => {
       mask: new Uint8Array(8).fill(1),
     };
     const one = rebinAuroc(m, 0.2, [0]);
-    expect(Array.from(one.mask)).toEqual([1, 0, 1, 0]);
-    expect(one.mixed).toBe(2);
-    expect(Array.from(rebinAuroc(m, 0.2, [0, 1]).mask)).toEqual([1, 0, 0, 0]);
-    expect(Array.from(rebinAuroc(m, 0.2).mask)).toEqual([1, 1, 1, 1]);
+    expect(Array.from(one.mask)).toEqual([1, 1, 1, 1]); // the shared mask keeps every bin
+    expect(Array.from(one.behaviorMask!)).toEqual([1, 0, 1, 0, 1, 1, 1, 1]);
+    expect(one.mixed).toEqual([2, 0]);
+    const both = rebinAuroc(m, 0.2, [0, 1]);
+    expect(Array.from(both.behaviorMask!)).toEqual([1, 0, 1, 0, 1, 1, 0, 1]);
+    expect(both.mixed).toEqual([2, 1]);
+    expect(rebinAuroc(m, 0.2).behaviorMask).toBeUndefined();
+  });
+  it('keeps only bins whose frames are all in the incoming per-behavior mask', () => {
+    const m: BinInput = {
+      neural: new Float32Array(6),
+      cells: 1,
+      frames: 6,
+      fs: 10,
+      behaviors: new Uint8Array(6),
+      nBehaviors: 1,
+      mask: new Uint8Array(6).fill(1),
+      behaviorMask: Uint8Array.from([1, 1, 1, 0, 1, 1]),
+    };
+    expect(Array.from(rebinAuroc(m, 0.2).behaviorMask!)).toEqual([1, 0, 1]);
   });
   it('refuses a bin that leaves fewer than two bins', () => {
     expect(() => rebinAuroc(session(1, 1), 1000)).toThrow(/too long/);
+  });
+});
+
+describe('guardMasks', () => {
+  const on = (n: number, ...runs: [number, number][]) => {
+    const a = new Uint8Array(n);
+    for (const [x, y] of runs) a.fill(1, x, y);
+    return a;
+  };
+  const left = (m: Uint8Array) => Array.from(m, (v, t) => (v ? -1 : t)).filter((t) => t >= 0);
+  it("leaves out frames within the guard of a behavior's own edges only", () => {
+    const n = 40;
+    const rows = Uint8Array.from([...on(n, [10, 20]), ...on(n, [25, 30])]);
+    const g = guardMasks(rows, 2, n, 10, 0.2); // 2 frames each side
+    expect(left(g.subarray(0, n))).toEqual([8, 9, 10, 11, 18, 19, 20, 21]);
+    expect(left(g.subarray(n))).toEqual([23, 24, 25, 26, 28, 29, 30, 31]);
+  });
+  it('has a zero border: the recording edge is not an offset', () => {
+    const g = guardMasks(on(20, [0, 8]), 1, 20, 10, 0.3);
+    expect(left(g)).toEqual([5, 6, 7, 8, 9, 10]);
+  });
+  it('is all ones without a guard', () => {
+    expect(guardMasks(on(10, [3, 5]), 1, 10, 10, 0).every((v) => v === 1)).toBe(true);
   });
 });
 

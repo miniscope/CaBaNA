@@ -17,6 +17,11 @@
    {
     "name": "smooth_activity",
     "sigma_s": 0.1
+   },
+   {
+    "name": "state_masks",
+    "states": "auroc_target",
+    "guard_s": 0.2
    }
   ],
   "selectors": [
@@ -30,7 +35,8 @@
     "metric": {
      "name": "auroc",
      "min_s": 1,
-     "min_frames": null
+     "min_frames": null,
+     "per_state_masks": true
     },
     "states": "auroc_target",
     "shuffle": {

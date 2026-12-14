@@ -164,17 +164,19 @@ export type FrameClass = 'behavior' | 'comparison' | 'excluded' | 'leftOut';
 
 /**
  * What each frame is in one tested row. Excluded: removed by frame selection. Left out: eligible
- * but in neither group (against another behavior, in neither or both behaviors).
+ * but in neither group: left out of this row's own mask (against another behavior, in neither or
+ * both behaviors; near the behavior's edges when smoothed; in a bin straddling its edge).
  */
 export function frameClasses(
   eligibleMask: ArrayLike<number>,
-  input: Pick<AurocInput, 'behaviors' | 'mask' | 'frames'>,
+  input: Pick<AurocInput, 'behaviors' | 'mask' | 'frames' | 'behaviorMask'>,
   row: number,
 ): FrameClass[] {
   const { frames } = input;
   return Array.from({ length: frames }, (_, t) => {
     if (!eligibleMask[t]) return 'excluded';
-    if (!input.mask[t]) return 'leftOut';
+    if (!input.mask[t] || (input.behaviorMask && !input.behaviorMask[row * frames + t]))
+      return 'leftOut';
     return input.behaviors[row * frames + t] ? 'behavior' : 'comparison';
   });
 }

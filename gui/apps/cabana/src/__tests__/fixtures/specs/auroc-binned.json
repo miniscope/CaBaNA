@@ -1,0 +1,56 @@
+{
+ "pipeline": {
+  "transforms": [
+   {
+    "name": "bouts_to_states",
+    "source": "social_epochs",
+    "behaviors": [
+     "follow",
+     "sniff_anogenital",
+     "sniff_face"
+    ],
+    "exclusive": false,
+    "output": "auroc_target"
+   }
+  ],
+  "preprocess": [
+   {
+    "name": "rebin_time",
+    "bin_s": 0.5,
+    "activity_method": "sum",
+    "min_fraction": 1,
+    "drop_mixed": [
+     "auroc_target"
+    ],
+    "mixed": "state"
+   }
+  ],
+  "selectors": [
+   {
+    "name": "auto_null_timescale"
+   }
+  ],
+  "analyses": [
+   {
+    "name": "auroc",
+    "metric": {
+     "name": "auroc",
+     "min_s": 1,
+     "min_frames": null,
+     "per_state_masks": true
+    },
+    "states": "auroc_target",
+    "shuffle": {
+     "n_shuffles": 1000,
+     "min_shift_s": 20,
+     "seed": 0,
+     "alpha": 0.05,
+     "correction": "max_stat",
+     "correction_scope": "states",
+     "n_jobs": -1
+    }
+   }
+  ]
+ },
+ "problems": []
+}
