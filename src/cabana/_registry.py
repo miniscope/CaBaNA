@@ -124,10 +124,9 @@ class Metric(_Plugin):
     ``accepts_kinds`` lists the ``activity_kind`` values the metric is valid
     for; ``None`` means any.  Rate-based metrics (Skaggs information) need
     non-negative event-like activity, rank-based ones (AUROC) accept anything.
-    In the current code every metric has ``accepts_kinds = None`` (no kind is
-    rejected); metrics that need non-negative values (``information_content``,
-    ``signal_tuning`` with ``statistic="information"``) check the *values* and
-    raise ``ValueError`` on negative activity instead.
+    ``information_content`` accepts only event kinds (information is per event);
+    ``signal_tuning`` with ``statistic="information"`` checks the *values* and
+    raises ``ValueError`` on negative activity instead.
     """
 
     level: ClassVar[Literal["cell", "population"]] = "cell"

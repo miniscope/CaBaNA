@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
+import warnings
 from typing import ClassVar, Literal
 
 import numpy as np
 from pydantic import Field
 
 from .._kernels import skaggs_information as _si
-from .._models import StateSpace
+from .._models import EVENT_KINDS, StateSpace
 from .._registry import Metric, register
 from .._results import Tail
 from .._statesums import masked_counts, shifted_sums_for, state_sums
@@ -57,13 +58,24 @@ class InformationContent(Metric):
     otherwise, since ``P_i`` must sum to one over states); a topology is needed
     only for smoothing.
 
-    **Activity.**  Activity must be non-negative (rates, spikes, deconvolved
-    events); negative values raise ``ValueError``.  ``accepts_kinds`` is ``None``
-    so the session's ``activity_kind`` is not checked: only the values are.
+    **Activity.**  Information is per event, so the session's ``activity_kind``
+    must be an event kind (deconvolved, spike_counts, binary).  A fluorescence or
+    denoised trace measures a different quantity: in the 2-D place-cell parameter
+    study, cells called from a filtered-event or denoised trace matched the event
+    calls in only 47-74% of cases.  Negative values also raise ``ValueError``.
+
+    **Smoothing.**  ``smooth_sigma_bins=0`` on a 2-D grid warns: unsmoothed maps
+    from a session of normal length found 0.17 of simulated place cells, against
+    0.61 at 3.5 cm.  Use the ``auto_smooth_sigma`` selector (the place_cell recipe
+    does) or set a sigma.
 
     Extras: ``rate_map`` ``(n_cells, n_states)`` rate per state (activity units
     per second; NaN for invalid states), ``occupancy_s`` ``(n_states,)`` masked
-    seconds in each state, ``valid_states`` ``(n_states,)`` bool.
+    seconds in each state, ``valid_states`` ``(n_states,)`` bool,
+    ``n_frames_used`` (scalar) frames in the mask with a state, and
+    ``n_events_used`` ``(n_cells,)`` how many of those frames have activity > 0.
+    Report them with the calls: detection rises with the number of events, so a
+    group difference in the fraction called can come from event count alone.
     """
 
     name: ClassVar[str] = "information_content"
@@ -71,7 +83,10 @@ class InformationContent(Metric):
         "rate_map": ("cell", "state"),
         "occupancy_s": ("state",),
         "valid_states": ("state",),
+        "n_frames_used": (),
+        "n_events_used": ("cell",),
     }
+    accepts_kinds: ClassVar[tuple[str, ...] | None] = tuple(sorted(EVENT_KINDS))
     default_tail: ClassVar[Tail] = "upper"
     default_plots: ClassVar[tuple[str, ...]] = ("rate_maps", "metric_strip", "shuffle_distribution")
 
@@ -135,4 +150,19 @@ class InformationContent(Metric):
         mask = np.asarray(mask, dtype=bool)
         occ = masked_counts(states, mask)
         rate, valid = self._maps(state_sums(self._x(activity), states, mask), occ, states, fs)
-        return {"rate_map": rate, "occupancy_s": occ / fs, "valid_states": valid}
+        topo = states.topology
+        if self.smooth_sigma_bins == 0 and topo is not None and len(topo.shape) >= 2:
+            warnings.warn(
+                "information_content: smooth_sigma_bins=0 on a 2-D grid; unsmoothed maps miss "
+                "many place cells in sessions of normal length. Use the auto_smooth_sigma "
+                "selector or set a sigma.",
+                stacklevel=2,
+            )
+        used = states.labels(mask) >= 0
+        return {
+            "rate_map": rate,
+            "occupancy_s": occ / fs,
+            "valid_states": valid,
+            "n_frames_used": np.asarray(int(used.sum())),
+            "n_events_used": (np.asarray(activity)[:, used] > 0).sum(axis=1),
+        }

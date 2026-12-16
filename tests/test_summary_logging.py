@@ -98,6 +98,7 @@ def test_summary_without_shuffle_and_by_state(run20):
 
 def test_summary_errors_and_warnings(run20):
     rs = run20.model_copy(deep=True)
+    before = sum(w.analysis == "info" for w in rs.warnings)
     rs.errors.append(
         RunError(analysis="bad", metric="auroc", target="x", error_type="KeyError", message="oops")
     )
@@ -105,7 +106,7 @@ def test_summary_errors_and_warnings(run20):
     df = cabana.summarize(rs)
     bad = df[df.analysis == "bad"].iloc[0]
     assert bad.error == "KeyError: oops" and np.isnan(bad.n_tested)
-    assert df[df.analysis == "info"].iloc[0].n_warnings == 1
+    assert df[df.analysis == "info"].iloc[0].n_warnings == before + 1
     text = cabana.format_summary(df)
     assert "bad" in text and "KeyError: oops" in text
 

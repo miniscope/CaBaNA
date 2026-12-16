@@ -137,3 +137,39 @@ def test_false_positive_rate():
     )
     fpr = (res.p_value < 0.05).mean()
     assert 0.0 <= fpr <= 0.15
+
+
+def test_events_and_frames_used():
+    """Extras count the frames with a state in the mask and each cell's events among them."""
+    act, st, mask = hand_example()
+    mask = mask.copy()
+    mask[:5] = False
+    ex = InformationContent().extras(act, st, mask, 1.0)
+    assert int(ex["n_frames_used"]) == 35
+    assert ex["n_events_used"].tolist() == [3]  # the event at frame 0 is masked out
+
+
+def test_refuses_trace_kinds(sim_session):
+    """Information is per event: a dF/F session is refused, deconvolved is not."""
+    from cabana import Pipeline
+
+    pipe = Pipeline(
+        analyses=[
+            {
+                "metric": {"name": "information_content", "smooth_sigma_bins": 1.0},
+                "states": "position",
+            }
+        ]
+    )
+    pipe.run(sim_session)
+    dff = sim_session.with_activity(np.abs(sim_session.activity), kind="dff")
+    with pytest.raises(ValueError, match="activity_kind='dff'"):
+        pipe.run(dff)
+
+
+def test_warns_unsmoothed_2d_grid(sim_session):
+    m = InformationContent()
+    st = sim_session.states["position"]
+    mask = np.ones(sim_session.activity.shape[1], bool)
+    with pytest.warns(UserWarning, match="smooth_sigma_bins=0 on a 2-D grid"):
+        m.extras(sim_session.activity, st, mask, sim_session.fs)

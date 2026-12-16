@@ -438,11 +438,10 @@ modules. Contract changes:
   masks on frames, with `guard_s` (frames near the state's own edges, against
   smoothing leakage) and `reference` (A against B: frames in exactly one of the two).
   `AUROC(per_state_masks=True)` compares each state on its own mask.
-- **Activity kinds** (`deconvolved`, `dff`, `spike_counts`, `raw`, `zscored`; `zscore_activity` sets the last). `Metric.accepts_kinds` is meant to let a metric refuse a
-  trace type it is not defined for, but it is currently unused: every metric
-  leaves it `None`. The one real guard is in `information_content`, which
-  rejects negative-valued activity (z-scored or dF/F traces) with an error
-  instead of checking the declared kind.
+- **Activity kinds** (`deconvolved`, `dff`, `spike_counts`, `raw`, `zscored`; `zscore_activity` sets the last). `Metric.accepts_kinds` lets a metric refuse a
+  trace type it is not defined for. `information_content` accepts only event
+  kinds (`deconvolved`, `spike_counts`, `binary`), since information is per
+  event, and also rejects negative values; the other metrics leave it `None`.
 
 New metrics: `mean_per_state`, `peth` (with a paired pre/post Wilcoxon in
 extras), `signal_correlation` (with lagged cross-correlation),
