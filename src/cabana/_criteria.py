@@ -148,6 +148,14 @@ class Clause(BaseModel):
         finite = np.isfinite(v2)
         if self.test == "value":
             thr = float(self.threshold)  # type: ignore[arg-type]
+            if r.metric == "auroc":
+                warnings.warn(
+                    f"{r.name}: a fixed auROC threshold ({self.op} {thr:g}) depends on the time "
+                    "bin and on how many pairs are tied (sparse events on single frames keep "
+                    "auROC near 0.5), so it does not carry over between settings or studies; "
+                    "compare against the shuffle null instead",
+                    stacklevel=2,
+                )
             with np.errstate(invalid="ignore"):
                 hit = {
                     ">": v2 > thr,
@@ -546,6 +554,9 @@ def responsive_cell_criteria(
     target, metric : str
         The analysis ``metric[target]`` is looked up with ``ResultSet.get``.
     percentile : float, default 97.5
+        Used on both sides (excited above it, inhibited below ``100 - percentile``), so the
+        test is two-sided at ``2 * (100 - percentile) / 100``; below 97.5 warns (95 doubles
+        false positives to 10%).
     use_p : bool, default False
     alpha : float, default 0.05
         Used with ``use_p``.
@@ -562,6 +573,13 @@ def responsive_cell_criteria(
     r = resultset[name] if name is not None else resultset.get(metric, target)
     if not r.state_names or np.asarray(r.values).ndim != 2:
         raise ValueError(f"{r.name} has no per-state axis")
+    if not use_p and percentile < 97.5:
+        warnings.warn(
+            f"responsive_cell_criteria: percentile={percentile:g} on both sides (excited and "
+            f"inhibited) is a two-sided test at alpha = {2 * (100 - percentile) / 100:g}, not "
+            f"{(100 - percentile) / 100:g}; use 97.5 for a two-sided 0.05",
+            stacklevel=2,
+        )
     out: dict[str, Criteria] = {}
     for s in r.state_names:
         if use_p:

@@ -204,3 +204,18 @@ def test_named_criteria_with_two_nulls(sim_session):
         assert c.evaluate(rs).shape[0] == 60
     pc = place_cell_criteria(information_name="a", stability_name="b")
     assert [cl.analysis for cl in pc.all_of] == ["a", "b"]
+
+
+def test_auroc_cut_warnings(rs_gt):
+    """Fixed auROC thresholds and one-sided percentiles used both ways warn."""
+    import warnings as _w
+
+    rs, _ = rs_gt
+    name = rs.get("auroc", "social").name
+    with pytest.warns(UserWarning, match="fixed auROC threshold"):
+        Clause(analysis=name, state="any", test="value", op=">", threshold=0.6).evaluate(rs)
+    with pytest.warns(UserWarning, match="two-sided test at alpha = 0.1"):
+        responsive_cell_criteria(rs, "social", percentile=95.0)
+    with _w.catch_warnings():
+        _w.simplefilter("error")
+        responsive_cell_criteria(rs, "social")  # 97.5: no warning
