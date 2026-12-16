@@ -305,9 +305,11 @@ class MetricResult(BaseModel):
         """Tidy table with one row per (cell[, state]).
 
         Columns, in order: ``metric, target, cell, state, value, p_value,
-        null_lo, null_hi, significant, p_adj, significant_adj, z, analysis, null,
-        n_shuffles, correction``.  ``z`` is :attr:`ShuffleResult.z_score` (NaN without a
-        shuffle).  ``analysis``
+        null_lo, null_hi, significant, p_adj, significant_adj, z, bias_corrected, analysis, null,
+        n_shuffles, correction``.  ``z`` is :attr:`ShuffleResult.z_score` and
+        ``bias_corrected`` is :attr:`ShuffleResult.bias_corrected` (value minus the null
+        mean), both NaN without a shuffle.  Compare groups on ``bias_corrected``, not
+        ``value``: information-type metrics rise with event count alone.  ``analysis``
         is the unique analysis name, ``null`` the null's name (None without a
         shuffle), ``n_shuffles`` 0 without a shuffle.  Without a shuffle
         ``p_value``, ``null_lo`` and ``null_hi`` are NaN and ``significant`` is
@@ -334,6 +336,7 @@ class MetricResult(BaseModel):
             "p_adj",
             "significant_adj",
             "z",
+            "bias_corrected",
             "analysis",
             "null",
             "n_shuffles",
@@ -367,6 +370,7 @@ class MetricResult(BaseModel):
         if sh is not None and sh.significant_adj is None:
             sigadj = sig
         z = col(None if sh is None else sh.z_score, np.nan)
+        bc = col(None if sh is None else sh.bias_corrected, np.nan)
 
         if self.values.ndim == 1:
             return pd.DataFrame(
@@ -382,6 +386,7 @@ class MetricResult(BaseModel):
                     "p_adj": padj,
                     "significant_adj": sigadj.astype(bool),
                     "z": z,
+                    "bias_corrected": bc,
                 }
             )
 
@@ -403,6 +408,7 @@ class MetricResult(BaseModel):
                 "p_adj": padj.ravel(),
                 "significant_adj": sigadj.ravel().astype(bool),
                 "z": z.ravel(),
+                "bias_corrected": bc.ravel(),
             }
         )
 
@@ -430,6 +436,7 @@ class MetricResult(BaseModel):
                         sh.significant if sh.significant_adj is None else sh.significant_adj
                     ).astype(bool),
                     "z": nan if sh is None else sh.z_score,
+                    "bias_corrected": nan if sh is None else sh.bias_corrected,
                 }
             )
         return pd.DataFrame(
@@ -446,6 +453,7 @@ class MetricResult(BaseModel):
                     "p_adj": np.nan,
                     "significant_adj": False,
                     "z": np.nan,
+                    "bias_corrected": np.nan,
                 }
             ]
         )
@@ -699,6 +707,7 @@ class ResultSet(BaseModel):
                     "p_adj",
                     "significant_adj",
                     "z",
+                    "bias_corrected",
                     "correction",
                 ]
             )

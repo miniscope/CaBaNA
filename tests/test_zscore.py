@@ -22,6 +22,7 @@ LEAD = [
     "p_adj",
     "significant_adj",
     "z",
+    "bias_corrected",
 ]
 
 
@@ -151,3 +152,18 @@ def test_check_plugin_passes_covariate_matched(small_session) -> None:
     bound = CovariateMatchedShift(tolerance=0.5, min_frames=20).configure(small_session, spec)
     target: StateSpace = small_session.states["social"]
     check_plugin(bound, small_session, target=target).raise_if_failed()
+
+
+def test_bias_corrected_in_tables() -> None:
+    """``bias_corrected`` (value minus null mean) reaches the cell table and the summary."""
+    obs = np.array([1.0, 2.0, 4.0])
+    nm = np.array([0.5, 0.5, 1.0])
+    sh = _shuffle(obs, np.zeros((5, 3)), null_mean=nm, null_std=np.ones(3))
+    r = MetricResult(metric="m", target="t", level="cell", values=obs, shuffle=sh)
+    np.testing.assert_allclose(r.to_dataframe()["bias_corrected"], obs - nm)
+    rs = ResultSet()
+    rs.add(r)
+    assert rs.summary()["median_bias_corrected"].iloc[0] == 1.5
+    bare = MetricResult(metric="m3", target="t", level="cell", values=obs)
+    assert bare.to_dataframe()["bias_corrected"].isna().all()
+    assert "bias_corrected" in ResultSet().to_dataframe().columns

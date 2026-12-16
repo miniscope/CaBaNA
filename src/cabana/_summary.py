@@ -26,6 +26,7 @@ _COLUMNS = [
     "median_z",
     "max_z",
     "median_value",
+    "median_bias_corrected",
     "n_warnings",
     "error",
 ]
@@ -80,9 +81,13 @@ def _stats(
         "median_z": np.nan,
         "max_z": np.nan,
         "median_value": float(np.nanmedian(vals)) if np.isfinite(vals).any() else np.nan,
+        "median_bias_corrected": np.nan,
     }
     if sh is None:
         return out
+    bc = np.asarray(pick(sh.bias_corrected), float)
+    if np.isfinite(bc).any():
+        out["median_bias_corrected"] = float(np.nanmedian(bc))
     p = _tests(pick(sh.p_value), cell_any)
     padj = _tests(pick(sh.p_adj) if sh.p_adj is not None else pick(sh.p_value), cell_any)
     if alpha is None:
@@ -134,6 +139,7 @@ def _population_state_stats(r: MetricResult, j: int, alpha: float | None) -> dic
     out = _stats_empty(float(r.values[j]))
     if sh is None:
         return out
+    out["median_bias_corrected"] = float(np.asarray(sh.bias_corrected)[j])
     p = float(np.asarray(sh.p_value)[j])
     padj = float(np.asarray(sh.p_adj if sh.p_adj is not None else sh.p_value)[j])
     ok = np.isfinite(p)
@@ -167,6 +173,7 @@ def _stats_empty(value: float) -> dict[str, Any]:
         "median_z": np.nan,
         "max_z": np.nan,
         "median_value": value,
+        "median_bias_corrected": np.nan,
     }
 
 
@@ -191,11 +198,12 @@ def summarize(
     pandas.DataFrame
         Columns ``analysis, metric, target, level, null, n_shuffles, correction, n_tested,
         n_significant, frac_significant, n_significant_adj, frac_significant_adj, median_z,
-        max_z, median_value, n_warnings, error``.  For a cell-level result with a state axis a
+        max_z, median_value, median_bias_corrected, n_warnings, error``.  For a cell-level result with a state axis a
         cell counts as tested / significant when *any* state has a finite / significant
         p-value, and ``median_z`` / ``max_z`` are taken over each cell's largest z across
         states.  Without a shuffle the test columns are NaN.  ``median_value`` is the median of
-        all finite observed values.  Failed analyses (``results.errors``) appear as rows with
+        all finite observed values; ``median_bias_corrected`` the median of value minus the
+        null mean (NaN without a shuffle), the number to compare across groups.  Failed analyses (``results.errors``) appear as rows with
         NaN counts and the message in ``error``.
 
         Sign convention: ``median_z`` / ``max_z`` are oriented toward the tail each result was
