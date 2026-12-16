@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import warnings
 from collections.abc import Callable
 from typing import Any, Literal
 
@@ -10,6 +11,7 @@ import pandas as pd
 from pydantic import BaseModel, ConfigDict, Field
 from scipy import stats
 
+from .._models import EVENT_KINDS
 from .._results import ResultSet
 
 
@@ -30,6 +32,12 @@ def cohort_table(results_by_session: dict[str, ResultSet], animal: dict[str, str
         The concatenated ``ResultSet.to_dataframe()`` columns followed by
         ``session`` and ``animal``.
 
+    Warns
+    -----
+    UserWarning
+        If any auROC result came from a trace kind (not deconvolved, spike_counts or binary):
+        across animals, a trace's auROC also tracks signal-to-noise (see ``AUROC``).
+
     Raises
     ------
     KeyError
@@ -38,6 +46,23 @@ def cohort_table(results_by_session: dict[str, ResultSet], animal: dict[str, str
         If ``results_by_session`` is empty.
     """
     frames = []
+    trace_sessions = sorted(
+        sid
+        for sid, rs in results_by_session.items()
+        if any(
+            r.metric == "auroc"
+            and r.provenance.get("activity_kind", "deconvolved") not in EVENT_KINDS
+            for r in rs.results
+        )
+    )
+    if trace_sessions:
+        warnings.warn(
+            f"cohort_table: auROC from a fluorescence trace in session(s) {trace_sessions}. On a "
+            "trace, auROC mixes selectivity with signal-to-noise, which falls when activity "
+            "falls, so a group with lower activity looks less selective with the same tuning. "
+            "Compare groups on events (deconvolved or binary) where possible.",
+            stacklevel=2,
+        )
     for sid, rs in results_by_session.items():
         if sid not in animal:
             raise KeyError(f"session {sid!r} has no animal")

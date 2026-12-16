@@ -86,7 +86,11 @@ class AUROC(Metric):
     ``0.5`` is chance, ``> 0.5`` means higher activity in the state.  Works for
     exclusive and overlapping state spaces: "not in the state" is simply every
     other masked frame (including frames in no state, as long as they are in the
-    mask).  Ties get average ranks.  Activity may be of any kind (rank-based).
+    mask).  Ties get average ranks.  Activity may be of any kind (rank-based), but
+    on a fluorescence trace the value also tracks signal-to-noise: in the auROC
+    parameter study, halving activity with the same tuning lowered the corrected
+    magnitude on a calcium trace by 46%, and not on events.  Compare groups on events;
+    ``cohort_table`` warns for trace kinds.
 
     Parameters
     ----------

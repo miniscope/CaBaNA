@@ -288,3 +288,20 @@ def test_cohort_fractions_data_degenerate_axis():
         d = plot_cohort_fractions_data(pd.DataFrame(rows), states=["a"], control_state="ctl")
         assert d["top"] == 0.05 and d["ylim_top"] > 0
         check_plot_data(d, "cohort_fractions")
+
+
+@pytest.mark.parametrize(("kind", "warns"), [("dff", True), ("deconvolved", False)])
+def test_cohort_table_warns_for_trace_auroc(kind, warns):
+    """auROC from a trace kind warns (it also tracks signal-to-noise); events do not."""
+    import warnings
+
+    mr = MetricResult(metric="auroc", target="t", level="cell", values=np.full((2, 1), 0.5),
+                      state_names=["a"], provenance={"activity_kind": kind})  # fmt: skip
+    rs = {"s": ResultSet(results=[mr])}
+    if warns:
+        with pytest.warns(UserWarning, match="fluorescence trace"):
+            cohort_table(rs, {"s": "m"})
+    else:
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            cohort_table(rs, {"s": "m"})
