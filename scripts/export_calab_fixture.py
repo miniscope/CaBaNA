@@ -9,7 +9,7 @@ file (``crates/cabana/tests/framework_parity.rs``). It holds the framework defau
 (place, auROC and PETH), seeded cases of split-half stability, of autocorrelation times, of the
 max-statistic correction, of smoothed rate maps, of held-out smoothing scores and of the place-field
 ratio, of per-state auROC masks and of place-cell reporting (bias-corrected information,
-events and frames used), each with the framework's outputs. Regenerate it after a
+events and frames used) and of the corrected auROC magnitude, each with the framework's outputs. Regenerate it after a
 framework change the port should follow, and commit it in CaLab with the framework commit it names.
 """
 
@@ -48,6 +48,7 @@ from cabana._selectors_null import (
 from cabana._shuffle import _max_stat_p, _p_values
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from calab_auroc_reporting import corrected_magnitude_case  # noqa: E402
 from calab_place_reporting import place_reporting_case  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -529,7 +530,8 @@ def main(out: Path) -> None:
         "peth_band": peth_band_case(),
         "speed_balance": speed_balance_case(),
         "free_onsets": free_onset_cases(),
-        "auroc_state_masks": auroc_state_mask_cases(),
+        "auroc_state_masks": (masks := auroc_state_mask_cases()),
+        "auroc_reporting": corrected_magnitude_case(masks["cases"][0]),
         "rate_maps": rate_map_cases(),
         "place_session": (place := place_session_case()),
         "place_reporting": place_reporting_case(place, grid_states),
