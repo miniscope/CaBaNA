@@ -162,6 +162,14 @@ class StateMasks(PreprocessStep):
     * ``reference``: a second state space.  The state is then compared with the frames
       of the reference space's states only: a frame enters when it is in exactly one of
       the state and the reference, so frames in both or in neither are left out.
+    * ``reference_max_speed``: reference frames (not in the state) enter only when the
+      speed signal is below this value; in-state frames are unaffected.  Use it when a
+      behavior happens while the animal is slow: compared with every other frame, a
+      cell that fires with speed then looks selective for the behavior.  In the auROC
+      parameter study, 17% of speed-tuned cells were called selective for a slow
+      behavior with the other behaviors left out of the reference, and 2% with still
+      frames only (below 20 mm/s), at a sensitivity cost (0.64 to 0.53).  Frames with
+      no speed (NaN) are left out of the reference.
 
     Put this step after preprocessing that uses every mask (``zscore_activity``,
     ``select_cells``): those would otherwise AND these per-state masks into everything.
@@ -176,11 +184,24 @@ class StateMasks(PreprocessStep):
     reference: str | None = Field(
         None, description="State space whose states are each state's only reference frames."
     )
+    reference_max_speed: float | None = Field(
+        None, gt=0, description="Reference frames only below this speed (speed signal units)."
+    )
+    speed_signal: str = Field("speed", description="Signal read by reference_max_speed.")
 
     def apply(self, session: Session) -> Session:
         for name in (self.states, self.reference):
             if name is not None and name not in session.states:
                 raise KeyError(f"state space {name!r} missing; available: {sorted(session.states)}")
+        slow = None
+        if self.reference_max_speed is not None:
+            if self.speed_signal not in session.signals:
+                raise KeyError(
+                    f"signal {self.speed_signal!r} missing; available: {sorted(session.signals)}"
+                )
+            v = np.asarray(session.signals[self.speed_signal], dtype=float)
+            with np.errstate(invalid="ignore"):
+                slow = v < self.reference_max_speed  # NaN speed: not slow
         ss = session.states[self.states]
         on = np.asarray(ss.onehot, dtype=bool)
         g = int(round(self.guard_s * session.fs))
@@ -198,6 +219,8 @@ class StateMasks(PreprocessStep):
                 keep &= ~(near_on & near_off)
             if ref is not None:
                 keep &= on[:, j] ^ ref
+            if slow is not None:
+                keep &= on[:, j] | slow
             key = f"{self.states}:{state}"
             if key in out.masks:
                 keep &= np.asarray(out.masks[key], dtype=bool)

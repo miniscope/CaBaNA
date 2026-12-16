@@ -62,6 +62,19 @@ def test_reference_keeps_frames_in_exactly_one_of_state_and_reference() -> None:
     assert np.flatnonzero(out.masks["x:A"]).tolist() == [2, 3, 4, 5, 8, 9, 10, 11]
 
 
+def test_reference_max_speed_keeps_slow_reference_frames_only() -> None:
+    """In-state frames stay whatever the speed; reference frames need speed below the cut."""
+    n = 12
+    a = _on(n, (2, 5))
+    speed = np.array([0, 50, 50, 0, 50, 0, 50, np.nan, 0, 0, 50, 10], float)
+    s = _session(np.zeros((1, n)), x=_space("x", [a], ["A"])).with_signal("speed", speed)
+    step = {"name": "state_masks", "states": "x", "reference_max_speed": 20.0}
+    out = build("preprocess", step).apply(s)
+    assert np.flatnonzero(out.masks["x:A"]).tolist() == [0, 2, 3, 4, 5, 8, 9, 11]
+    with pytest.raises(KeyError, match="signal 'v' missing"):
+        build("preprocess", {**step, "speed_signal": "v"}).apply(s)
+
+
 def test_state_masks_and_existing_mask() -> None:
     n = 20
     s = _session(np.zeros((1, n)), x=_space("x", [_on(n, (5, 10))], ["A"]))

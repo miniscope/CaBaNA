@@ -39,3 +39,36 @@ def corrected_magnitude_case(case: dict) -> dict:
             [None if not np.isfinite(v) else float(v) for v in c] for c in r.corrected_magnitude.T
         ],
     }
+
+
+def still_reference_case() -> dict:
+    """auROC with still frames as reference (``state_masks(reference_max_speed=...)``).
+
+    Seeded sparse events at 10 Hz; behavior A happens while the animal is slow.  Cell 0
+    follows speed, cell 1 responds to A.  Gives the speed, the mask and auROC with and
+    without the speed cut.
+    """
+    from cabana import Session, StateSpace, build
+    from cabana._metrics._auroc import AUROC
+
+    rng = np.random.default_rng(41)
+    n, fs, cut = 600, 10.0, 20.0
+    a = np.zeros(n, bool)
+    for s in rng.choice(n - 30, 12, replace=False):
+        a[s : s + 20] = True
+    speed = np.where(a, 3.0, rng.gamma(2.0, 20.0, n)).round(1)
+    act = rng.poisson(0.1, (2, n)).astype(float)
+    act[0] += rng.poisson(speed / 50)
+    act[1] += rng.poisson(0.6, n) * a
+    sp = StateSpace(name="x", onehot=a[:, None], state_names=["A"], kind="bouts", exclusive=False)
+    base = Session(activity=act, t=np.arange(n) / fs, fs=fs, cell_ids=["0", "1"],
+                   states={"x": sp}).with_signal("speed", speed)  # fmt: skip
+    out = {"fs_hz": fs, "reference_max_speed": cut, "a": a.astype(int).tolist(),
+           "speed": speed.tolist(), "activity": act.tolist()}  # fmt: skip
+    for key, step in [("all", {}), ("still", {"reference_max_speed": cut})]:
+        s = build("preprocess", {"name": "state_masks", "states": "x", **step}).apply(base)
+        m = AUROC(per_state_masks=True)
+        m.configure(s, "x")
+        auc = m.compute(s.activity, s.states["x"], np.ones(n, bool), fs)[:, 0]
+        out[key] = {"mask": s.masks["x:A"].astype(int).tolist(), "auroc": auc.tolist()}
+    return out
