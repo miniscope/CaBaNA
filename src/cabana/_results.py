@@ -13,6 +13,9 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 Tail = Literal["upper", "lower", "two"]
 
 
+_SQRT_2_PI = float(np.sqrt(2 / np.pi))  # E|X - mean| / SD for a normal X
+
+
 class ShuffleResult(BaseModel):
     """Observed metric values plus their null distribution (see ``ShuffleConfig.null``).
 
@@ -238,6 +241,35 @@ class MetricResult(BaseModel):
             )
         return self
 
+    @property
+    def corrected_magnitude(self) -> np.ndarray:
+        """auROC only: ``(|AUC - null mean| - sqrt(2/pi) * null SD) / (1 - tied_pairs)``.
+
+        A selectivity size that can be compared between groups whose event rates or
+        bout counts differ.  ``|AUC - 0.5|`` cannot: tied pairs (mostly zero against zero
+        for sparse events) pull it toward 0, and noise pushes ``|.|`` up when there is
+        less data.  The first term removes the null's expected absolute deviation (for a
+        normal null), the division rescales to untied pairs.  In the auROC parameter
+        study, halving every rate with the same tuning lowered mean ``|AUC - 0.5|`` by
+        40% and changed this by +1% (n.s.).  On a fluorescence trace, lower activity
+        also lowers signal-to-noise, which no correction removes.  NaN for other
+        metrics, without a shuffle, or where every pair is tied.
+        """
+        v = np.asarray(self.values, float)
+        sh, tied = self.shuffle, self.extras.get("tied_pairs")
+        if (
+            self.metric != "auroc"
+            or sh is None
+            or sh.null_mean is None
+            or sh.null_std is None
+            or tied is None
+        ):
+            return np.full(v.shape, np.nan)
+        tied = np.asarray(tied, float)
+        dev = np.abs(v - np.asarray(sh.null_mean, float)) - _SQRT_2_PI * np.asarray(sh.null_std)
+        with np.errstate(divide="ignore", invalid="ignore"):
+            return np.where(tied < 1, dev / (1 - tied), np.nan)
+
     def _tag(self) -> dict[str, Any]:
         sh = self.shuffle
         return {
@@ -308,7 +340,8 @@ class MetricResult(BaseModel):
         null_lo, null_hi, significant, p_adj, significant_adj, z, bias_corrected, analysis, null,
         n_shuffles, correction``.  ``z`` is :attr:`ShuffleResult.z_score` and
         ``bias_corrected`` is :attr:`ShuffleResult.bias_corrected` (value minus the null
-        mean), both NaN without a shuffle.  Compare groups on ``bias_corrected``, not
+        mean), both NaN without a shuffle; ``corrected_magnitude`` is
+        :attr:`MetricResult.corrected_magnitude` (auROC only, else NaN).  Compare groups on ``bias_corrected``, not
         ``value``: information-type metrics rise with event count alone.  ``analysis``
         is the unique analysis name, ``null`` the null's name (None without a
         shuffle), ``n_shuffles`` 0 without a shuffle.  Without a shuffle
@@ -337,6 +370,7 @@ class MetricResult(BaseModel):
             "significant_adj",
             "z",
             "bias_corrected",
+            "corrected_magnitude",
             "analysis",
             "null",
             "n_shuffles",
@@ -371,6 +405,7 @@ class MetricResult(BaseModel):
             sigadj = sig
         z = col(None if sh is None else sh.z_score, np.nan)
         bc = col(None if sh is None else sh.bias_corrected, np.nan)
+        cm = self.corrected_magnitude
 
         if self.values.ndim == 1:
             return pd.DataFrame(
@@ -387,6 +422,7 @@ class MetricResult(BaseModel):
                     "significant_adj": sigadj.astype(bool),
                     "z": z,
                     "bias_corrected": bc,
+                    "corrected_magnitude": cm,
                 }
             )
 
@@ -409,6 +445,7 @@ class MetricResult(BaseModel):
                 "significant_adj": sigadj.ravel().astype(bool),
                 "z": z.ravel(),
                 "bias_corrected": bc.ravel(),
+                "corrected_magnitude": cm.ravel(),
             }
         )
 
@@ -437,6 +474,7 @@ class MetricResult(BaseModel):
                     ).astype(bool),
                     "z": nan if sh is None else sh.z_score,
                     "bias_corrected": nan if sh is None else sh.bias_corrected,
+                    "corrected_magnitude": nan,
                 }
             )
         return pd.DataFrame(
@@ -454,6 +492,7 @@ class MetricResult(BaseModel):
                     "significant_adj": False,
                     "z": np.nan,
                     "bias_corrected": np.nan,
+                    "corrected_magnitude": np.nan,
                 }
             ]
         )
@@ -708,6 +747,7 @@ class ResultSet(BaseModel):
                     "significant_adj",
                     "z",
                     "bias_corrected",
+                    "corrected_magnitude",
                     "correction",
                 ]
             )

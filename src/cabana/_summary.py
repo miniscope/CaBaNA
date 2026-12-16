@@ -27,6 +27,7 @@ _COLUMNS = [
     "max_z",
     "median_value",
     "median_bias_corrected",
+    "mean_corrected_magnitude",
     "n_warnings",
     "error",
 ]
@@ -82,9 +83,14 @@ def _stats(
         "max_z": np.nan,
         "median_value": float(np.nanmedian(vals)) if np.isfinite(vals).any() else np.nan,
         "median_bias_corrected": np.nan,
+        "mean_corrected_magnitude": np.nan,
     }
     if sh is None:
         return out
+    cm = np.asarray(pick(r.corrected_magnitude), float)
+    if np.isfinite(cm).any():
+        # a mean, not a median: the correction is unbiased on average, not per cell
+        out["mean_corrected_magnitude"] = float(np.nanmean(cm))
     bc = np.asarray(pick(sh.bias_corrected), float)
     if np.isfinite(bc).any():
         out["median_bias_corrected"] = float(np.nanmedian(bc))
@@ -174,6 +180,7 @@ def _stats_empty(value: float) -> dict[str, Any]:
         "max_z": np.nan,
         "median_value": value,
         "median_bias_corrected": np.nan,
+        "mean_corrected_magnitude": np.nan,
     }
 
 
@@ -198,12 +205,15 @@ def summarize(
     pandas.DataFrame
         Columns ``analysis, metric, target, level, null, n_shuffles, correction, n_tested,
         n_significant, frac_significant, n_significant_adj, frac_significant_adj, median_z,
-        max_z, median_value, median_bias_corrected, n_warnings, error``.  For a cell-level result with a state axis a
+        max_z, median_value, median_bias_corrected, mean_corrected_magnitude, n_warnings, error``.  For a cell-level result with a state axis a
         cell counts as tested / significant when *any* state has a finite / significant
         p-value, and ``median_z`` / ``max_z`` are taken over each cell's largest z across
         states.  Without a shuffle the test columns are NaN.  ``median_value`` is the median of
         all finite observed values; ``median_bias_corrected`` the median of value minus the
-        null mean (NaN without a shuffle), the number to compare across groups.  Failed analyses (``results.errors``) appear as rows with
+        null mean (NaN without a shuffle), the number to compare across groups;
+        ``mean_corrected_magnitude`` the mean auROC selectivity size (see
+        ``MetricResult.corrected_magnitude``; NaN for other metrics), the auROC number to
+        compare across groups.  Failed analyses (``results.errors``) appear as rows with
         NaN counts and the message in ``error``.
 
         Sign convention: ``median_z`` / ``max_z`` are oriented toward the tail each result was

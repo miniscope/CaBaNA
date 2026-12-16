@@ -23,6 +23,7 @@ LEAD = [
     "significant_adj",
     "z",
     "bias_corrected",
+    "corrected_magnitude",
 ]
 
 
@@ -167,3 +168,23 @@ def test_bias_corrected_in_tables() -> None:
     bare = MetricResult(metric="m3", target="t", level="cell", values=obs)
     assert bare.to_dataframe()["bias_corrected"].isna().all()
     assert "bias_corrected" in ResultSet().to_dataframe().columns
+
+
+def test_corrected_magnitude_auroc_only() -> None:
+    """auROC: (|AUC - null mean| - sqrt(2/pi) null SD) / (1 - tied); other metrics NaN."""
+    obs = np.array([[0.52], [0.49], [0.5]])
+    nm, sd = np.full((3, 1), 0.5), np.full((3, 1), 0.01)
+    tied = np.array([[0.8], [0.5], [1.0]])
+    sh = _shuffle(obs, np.zeros((5, 3, 1)), null_mean=nm, null_std=sd)
+    r = MetricResult(metric="auroc", target="t", level="cell", values=obs, shuffle=sh,
+                     state_names=["a"], extras={"tied_pairs": tied})  # fmt: skip
+    want = (np.abs(obs - nm) - np.sqrt(2 / np.pi) * sd) / (1 - tied)
+    np.testing.assert_allclose(r.corrected_magnitude[:2], want[:2])
+    assert np.isnan(r.corrected_magnitude[2, 0])  # every pair tied
+    np.testing.assert_allclose(r.to_dataframe()["corrected_magnitude"][:2], want[:2, 0])
+    rs = ResultSet()
+    rs.add(r)
+    assert rs.summary()["mean_corrected_magnitude"].iloc[0] == pytest.approx(want[:2].mean())
+    other = MetricResult(metric="m", target="t", level="cell", values=obs[:, 0], shuffle=_shuffle(
+        obs[:, 0], np.zeros((5, 3)), null_mean=nm[:, 0], null_std=sd[:, 0]))  # fmt: skip
+    assert np.isnan(other.corrected_magnitude).all()

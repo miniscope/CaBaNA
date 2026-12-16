@@ -39,7 +39,7 @@ def run20(sim_session):
 COLS = [
     "analysis", "metric", "target", "level", "null", "n_shuffles", "correction", "n_tested",
     "n_significant", "frac_significant", "n_significant_adj", "frac_significant_adj",
-    "median_z", "max_z", "median_value", "median_bias_corrected", "n_warnings", "error",
+    "median_z", "max_z", "median_value", "median_bias_corrected", "mean_corrected_magnitude", "n_warnings", "error",
 ]  # fmt: skip
 
 
