@@ -270,6 +270,22 @@ class MetricResult(BaseModel):
         with np.errstate(divide="ignore", invalid="ignore"):
             return np.where(tied < 1, dev / (1 - tied), np.nan)
 
+    @property
+    def modulation_index(self) -> np.ndarray:
+        """PETH only: ``(R - B) / (R + B)`` of the event-averaged response and baseline means.
+
+        The relative size of a response, in [-1, 1]; compare groups on it (relative change)
+        beside ``value`` (absolute change), not on ``z`` or a studentized t, which also grow
+        with the event rate and the number of bouts.  In the PETH parameter study, halving
+        every rate with the same relative modulation lowered z by 28% and changed this by -7%
+        (n.s.).  NaN for other metrics, on negative activity (traces) or without the extra.
+        """
+        v = np.asarray(self.values, float)
+        mi = self.extras.get("modulation_index")
+        if self.metric != "peth" or mi is None:
+            return np.full(v.shape, np.nan)
+        return np.asarray(mi, float).reshape(v.shape)
+
     def _tag(self) -> dict[str, Any]:
         sh = self.shuffle
         return {
@@ -341,7 +357,8 @@ class MetricResult(BaseModel):
         n_shuffles, correction``.  ``z`` is :attr:`ShuffleResult.z_score` and
         ``bias_corrected`` is :attr:`ShuffleResult.bias_corrected` (value minus the null
         mean), both NaN without a shuffle; ``corrected_magnitude`` is
-        :attr:`MetricResult.corrected_magnitude` (auROC only, else NaN).  Compare groups on ``bias_corrected``, not
+        :attr:`MetricResult.corrected_magnitude` (auROC only, else NaN), ``modulation_index``
+        :attr:`MetricResult.modulation_index` (PETH only, else NaN).  Compare groups on ``bias_corrected``, not
         ``value``: information-type metrics rise with event count alone.  ``analysis``
         is the unique analysis name, ``null`` the null's name (None without a
         shuffle), ``n_shuffles`` 0 without a shuffle.  Without a shuffle
@@ -371,6 +388,7 @@ class MetricResult(BaseModel):
             "z",
             "bias_corrected",
             "corrected_magnitude",
+            "modulation_index",
             "analysis",
             "null",
             "n_shuffles",
@@ -406,6 +424,7 @@ class MetricResult(BaseModel):
         z = col(None if sh is None else sh.z_score, np.nan)
         bc = col(None if sh is None else sh.bias_corrected, np.nan)
         cm = self.corrected_magnitude
+        mi = self.modulation_index
 
         if self.values.ndim == 1:
             return pd.DataFrame(
@@ -423,6 +442,7 @@ class MetricResult(BaseModel):
                     "z": z,
                     "bias_corrected": bc,
                     "corrected_magnitude": cm,
+                    "modulation_index": mi,
                 }
             )
 
@@ -446,6 +466,7 @@ class MetricResult(BaseModel):
                 "z": z.ravel(),
                 "bias_corrected": bc.ravel(),
                 "corrected_magnitude": cm.ravel(),
+                "modulation_index": mi.ravel(),
             }
         )
 
@@ -475,6 +496,7 @@ class MetricResult(BaseModel):
                     "z": nan if sh is None else sh.z_score,
                     "bias_corrected": nan if sh is None else sh.bias_corrected,
                     "corrected_magnitude": nan,
+                    "modulation_index": nan,
                 }
             )
         return pd.DataFrame(
@@ -493,6 +515,7 @@ class MetricResult(BaseModel):
                     "z": np.nan,
                     "bias_corrected": np.nan,
                     "corrected_magnitude": np.nan,
+                    "modulation_index": np.nan,
                 }
             ]
         )
@@ -748,6 +771,7 @@ class ResultSet(BaseModel):
                     "z",
                     "bias_corrected",
                     "corrected_magnitude",
+                    "modulation_index",
                     "correction",
                 ]
             )

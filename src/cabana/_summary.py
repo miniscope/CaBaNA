@@ -28,6 +28,7 @@ _COLUMNS = [
     "median_value",
     "median_bias_corrected",
     "mean_corrected_magnitude",
+    "median_modulation_index",
     "n_warnings",
     "error",
 ]
@@ -84,7 +85,11 @@ def _stats(
         "median_value": float(np.nanmedian(vals)) if np.isfinite(vals).any() else np.nan,
         "median_bias_corrected": np.nan,
         "mean_corrected_magnitude": np.nan,
+        "median_modulation_index": np.nan,
     }
+    mi = np.asarray(pick(r.modulation_index), float)
+    if np.isfinite(mi).any():
+        out["median_modulation_index"] = float(np.nanmedian(mi))
     if sh is None:
         return out
     cm = np.asarray(pick(r.corrected_magnitude), float)
@@ -181,6 +186,7 @@ def _stats_empty(value: float) -> dict[str, Any]:
         "median_value": value,
         "median_bias_corrected": np.nan,
         "mean_corrected_magnitude": np.nan,
+        "median_modulation_index": np.nan,
     }
 
 
@@ -205,7 +211,7 @@ def summarize(
     pandas.DataFrame
         Columns ``analysis, metric, target, level, null, n_shuffles, correction, n_tested,
         n_significant, frac_significant, n_significant_adj, frac_significant_adj, median_z,
-        max_z, median_value, median_bias_corrected, mean_corrected_magnitude, n_warnings, error``.  For a cell-level result with a state axis a
+        max_z, median_value, median_bias_corrected, mean_corrected_magnitude, median_modulation_index, n_warnings, error``.  For a cell-level result with a state axis a
         cell counts as tested / significant when *any* state has a finite / significant
         p-value, and ``median_z`` / ``max_z`` are taken over each cell's largest z across
         states.  Without a shuffle the test columns are NaN.  ``median_value`` is the median of
@@ -213,7 +219,8 @@ def summarize(
         null mean (NaN without a shuffle), the number to compare across groups;
         ``mean_corrected_magnitude`` the mean auROC selectivity size (see
         ``MetricResult.corrected_magnitude``; NaN for other metrics), the auROC number to
-        compare across groups.  Failed analyses (``results.errors``) appear as rows with
+        compare across groups; ``median_modulation_index`` the median PETH modulation index
+        (``MetricResult.modulation_index``; NaN for other metrics).  Failed analyses (``results.errors``) appear as rows with
         NaN counts and the message in ``error``.
 
         Sign convention: ``median_z`` / ``max_z`` are oriented toward the tail each result was

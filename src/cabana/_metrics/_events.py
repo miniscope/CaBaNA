@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
+import warnings
 from typing import ClassVar, Literal
 
 import numpy as np
-from pydantic import Field
+from pydantic import Field, model_validator
 from scipy.stats import wilcoxon
 
 from .._models import StateSpace
@@ -110,6 +111,18 @@ def studentized(x: np.ndarray, axis: int) -> np.ndarray:
     return np.where(sd > 0, t, np.where(m == 0, 0.0, np.copysign(np.inf, m)))
 
 
+def _modulation_index(resp: np.ndarray, base: np.ndarray) -> np.ndarray:
+    """``(R - B) / (R + B)`` of event-averaged response and baseline means, in [-1, 1].
+
+    Defined for non-negative activity (events, rates); NaN where either mean is negative
+    (a fluorescence trace) or both are zero.
+    """
+    tot = resp + base
+    ok = (resp >= 0) & (base >= 0) & (tot > 0)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        return np.where(ok, (resp - base) / tot, np.nan)
+
+
 @register("metric")
 class PETH(Metric):
     """Peri-event time histogram around state onsets, with a pre/post statistic.
@@ -146,10 +159,16 @@ class PETH(Metric):
         ``post_s > 0``); window frames are ``[onset - pre, onset + post)``.
     baseline_s : (float, float), default (-4.0, -1.0)
         Baseline interval in seconds relative to onset (half-open); must lie
-        within ``[-pre_s, post_s]``.
+        within ``[-pre_s, post_s]``.  Ending it within 1 s of the onset warns: activity
+        that rises before the onset then falls in the baseline, and the response looks
+        suppressed (in the PETH parameter study, 39% of cells ramping up in the 1.5 s
+        before onset were called suppressed with -1 to 0 s, 1% with -4 to -1 s).
     response_s : (float, float), default (0.0, 1.5)
         Response interval in seconds relative to onset (half-open); must lie
-        within ``[-pre_s, post_s]``.
+        within ``[-pre_s, post_s]``.  No one window suits fast and delayed responses:
+        in the PETH parameter study, 0 to 1.5 s found 69% of responses starting 0.2 s
+        after onset and 10% of those starting at 2 s; 0 to 4 s found 35% and 48%.  For
+        delayed responses run a second analysis with a later window.
     bin_s : float | None, default None
         Bin width in seconds used to average the ``peth`` / ``peth_sem`` extras
         along time; ``None`` keeps one bin per frame.  Does not affect the tested
@@ -187,7 +206,12 @@ class PETH(Metric):
     statistic : {"difference", "studentized"}, default "difference"
         The tested value: the mean over events of response minus baseline, or that mean
         divided by its standard error across events (CaLab's PETH), which favours
-        consistent responses over a few large ones.  A t value has no units.
+        consistent responses over a few large ones.  A t value has no units.  In the PETH
+        parameter study the studentized test found 44% of cells responding strongly on a
+        quarter of bouts, against 60% with the difference (consistent responders alike).
+        For comparing groups, neither the t nor ``z`` measures response size: both grow
+        with the event rate and the number of bouts.  Compare the difference (``value``)
+        and :attr:`MetricResult.modulation_index`.
     band : {"pointwise", "simultaneous"}, default "pointwise"
         How ``null_band`` defines the latency (see below).
     latency_hold_s : float, default 0.2
@@ -196,6 +220,11 @@ class PETH(Metric):
     Notes
     -----
     **Tail.**  ``"two"``: activity can rise or fall after the event.
+
+    **Signal.**  Prefer events.  On a fluorescence trace the slow decay carries activity
+    from before the onset into the response window: in the PETH parameter study, 51% of
+    cells ramping up before onset were called excited on a calcium trace, 15% on events.
+    ``cohort_table`` warns for trace kinds.
 
     **State space.**  Any state space with discrete bouts (typically ``"bouts"``
     or a categorical/syllable space); each run of True in a state's column is one
@@ -238,6 +267,7 @@ class PETH(Metric):
         "time_s": ("time",),
         "n_events": ("state",),
         "p_prepost": ("cell", "state"),
+        "modulation_index": ("cell", "state"),
         "peth_null_lo": ("cell", "state", "time"),
         "peth_null_hi": ("cell", "state", "time"),
         "peth_null_mean": ("cell", "state", "time"),
@@ -286,6 +316,18 @@ class PETH(Metric):
     latency_hold_s: float = Field(
         0.2, ge=0, description="Seconds beyond the simultaneous band that define a latency."
     )
+
+    @model_validator(mode="after")
+    def _warn_baseline_near_onset(self) -> PETH:
+        if self.baseline_s[1] > -1.0:
+            warnings.warn(
+                f"peth: baseline_s ends at {self.baseline_s[1]:g} s, within 1 s of the bout "
+                "onset. Activity that rises before the onset falls in the baseline, so the "
+                "response can look suppressed; a gap (default -4 to -1 s) avoids this but "
+                "lets slow drift between baseline and response pass into the difference.",
+                stacklevel=2,
+            )
+        return self
 
     # -- geometry ---------------------------------------------------------- #
 
@@ -396,6 +438,7 @@ class PETH(Metric):
         peth = np.full((n_cells, n_states, n_bins), np.nan)
         sem = np.full_like(peth, np.nan)
         p = np.full((n_cells, n_states), np.nan)
+        mod = np.full((n_cells, n_states), np.nan)
         ons = self.valid_onsets(states, mask, fs)
         n_ev = np.array([o.size for o in ons], dtype=np.int64)
         for s, o in enumerate(ons):
@@ -410,6 +453,7 @@ class PETH(Metric):
             peth[:, s] = win.mean(axis=1)
             sem[:, s] = win.std(axis=1, ddof=1) / np.sqrt(o.size) if o.size > 1 else np.nan
             diff = resp - base
+            mod[:, s] = _modulation_index(resp.mean(axis=1), base.mean(axis=1))
             for c in range(n_cells):
                 if np.count_nonzero(diff[c]) >= _MIN_NONZERO_PREPOST:
                     p[c, s] = wilcoxon(diff[c], zero_method="wilcox").pvalue
@@ -419,6 +463,7 @@ class PETH(Metric):
             "time_s": offs / fs,
             "n_events": n_ev,
             "p_prepost": p,
+            "modulation_index": mod,
         }
         if self.null_band:
             out.update(self._band(activity, ons, peth, offs / fs, fs, nb, n_bins))

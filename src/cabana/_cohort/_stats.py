@@ -14,6 +14,8 @@ from scipy import stats
 from .._models import EVENT_KINDS
 from .._results import ResultSet
 
+_TRACE_SENSITIVE = ("auroc", "peth")  # metrics whose group comparisons a trace biases
+
 
 def cohort_table(results_by_session: dict[str, ResultSet], animal: dict[str, str]) -> pd.DataFrame:
     """Long table of every session's ``ResultSet.to_dataframe()`` plus ``session`` and ``animal``.
@@ -35,8 +37,9 @@ def cohort_table(results_by_session: dict[str, ResultSet], animal: dict[str, str
     Warns
     -----
     UserWarning
-        If any auROC result came from a trace kind (not deconvolved, spike_counts or binary):
-        across animals, a trace's auROC also tracks signal-to-noise (see ``AUROC``).
+        If any auROC or PETH result came from a trace kind (not deconvolved, spike_counts or
+        binary): a trace's auROC also tracks signal-to-noise (see ``AUROC``), and its PETH
+        carries pre-onset activity into the response (see ``PETH``).
 
     Raises
     ------
@@ -50,17 +53,18 @@ def cohort_table(results_by_session: dict[str, ResultSet], animal: dict[str, str
         sid
         for sid, rs in results_by_session.items()
         if any(
-            r.metric == "auroc"
+            r.metric in _TRACE_SENSITIVE
             and r.provenance.get("activity_kind", "deconvolved") not in EVENT_KINDS
             for r in rs.results
         )
     )
     if trace_sessions:
         warnings.warn(
-            f"cohort_table: auROC from a fluorescence trace in session(s) {trace_sessions}. On a "
-            "trace, auROC mixes selectivity with signal-to-noise, which falls when activity "
-            "falls, so a group with lower activity looks less selective with the same tuning. "
-            "Compare groups on events (deconvolved or binary) where possible.",
+            f"cohort_table: auROC or PETH from a fluorescence trace in session(s) "
+            f"{trace_sessions}. On a trace, auROC mixes selectivity with signal-to-noise, which "
+            "falls when activity falls, and the PETH's slow decay carries activity from before "
+            "the onset into the response. Compare groups on events (deconvolved or binary) "
+            "where possible.",
             stacklevel=2,
         )
     for sid, rs in results_by_session.items():

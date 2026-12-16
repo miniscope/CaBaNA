@@ -305,3 +305,10 @@ def test_cohort_table_warns_for_trace_auroc(kind, warns):
         with warnings.catch_warnings():
             warnings.simplefilter("error")
             cohort_table(rs, {"s": "m"})
+
+
+def test_cohort_table_warns_for_trace_peth():
+    mr = MetricResult(metric="peth", target="t", level="cell", values=np.zeros((2, 1)),
+                      state_names=["a"], provenance={"activity_kind": "dff"})  # fmt: skip
+    with pytest.warns(UserWarning, match="auROC or PETH from a fluorescence trace"):
+        cohort_table({"s": ResultSet(results=[mr])}, {"s": "m"})

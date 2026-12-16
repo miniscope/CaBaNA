@@ -356,7 +356,7 @@ def test_null_band_extras_shapes_and_latency():
     off = PETH(**BAND).extras(x, st, mask, FS)
     on = PETH(**BAND, null_band=True, n_null=100).extras(x, st, mask, FS)
     assert set(on) - set(off) == {"peth_null_lo", "peth_null_hi", "peth_null_mean", "latency_s"}
-    assert set(off) == {"peth", "peth_sem", "time_s", "n_events", "p_prepost"}
+    assert set(off) == {"peth", "peth_sem", "time_s", "n_events", "p_prepost", "modulation_index"}
     for k in off:
         np.testing.assert_array_equal(on[k], off[k])
     assert on["peth_null_lo"].shape == on["peth"].shape == (2, 1, 50)
@@ -416,3 +416,21 @@ def test_peth_simultaneous_band_finds_a_planted_response():
     e = m.extras(x, st, np.ones(n, bool), FS)
     assert np.isfinite(e["peth_sim_threshold"]).all()
     assert 0 <= e["latency_s"][0, 0] < 0.5 and np.isnan(e["latency_s"][1, 0])
+
+
+def test_peth_modulation_index_and_baseline_warning():
+    """(R - B)/(R + B) of the event means; NaN on negative activity; warns near the onset."""
+    import warnings as _w
+
+    x, st = _step_data([50, 120, 200, 300])  # baseline 1, response 4
+    with pytest.warns(UserWarning, match="within 1 s of the bout onset"):
+        m = PETH(**SMALL)
+    mask = np.ones(400, bool)
+    np.testing.assert_allclose(m.extras(x, st, mask, FS)["modulation_index"], [[0.6]])
+    assert np.isnan(m.extras(x - 2.0, st, mask, FS)["modulation_index"][0, 0])  # baseline < 0
+    with _w.catch_warnings():
+        _w.simplefilter("error")
+        PETH()  # default baseline -4 to -1 s: no warning
+    r = MetricResult(metric="peth", target="t", level="cell", values=np.ones((1, 1)),
+                     state_names=["A"], extras={"modulation_index": np.array([[0.6]])})  # fmt: skip
+    assert r.to_dataframe()["modulation_index"].tolist() == [0.6]

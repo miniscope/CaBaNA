@@ -49,6 +49,7 @@ from cabana._shuffle import _max_stat_p, _p_values
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from calab_auroc_reporting import corrected_magnitude_case, still_reference_case  # noqa: E402
+from calab_peth_reporting import modulation_index_case  # noqa: E402
 from calab_place_reporting import place_reporting_case  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -533,6 +534,7 @@ def main(out: Path) -> None:
         "auroc_state_masks": (masks := auroc_state_mask_cases()),
         "auroc_reporting": corrected_magnitude_case(masks["cases"][0]),
         "auroc_still_reference": still_reference_case(),
+        "peth_reporting": modulation_index_case(),
         "rate_maps": rate_map_cases(),
         "place_session": (place := place_session_case()),
         "place_reporting": place_reporting_case(place, grid_states),

@@ -24,6 +24,7 @@ LEAD = [
     "z",
     "bias_corrected",
     "corrected_magnitude",
+    "modulation_index",
 ]
 
 
