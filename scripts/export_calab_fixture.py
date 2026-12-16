@@ -8,7 +8,8 @@ The framework is the reference for CaBaNA's methods; CaLab's Rust port checks it
 file (``crates/cabana/tests/framework_parity.rs``). It holds the framework defaults the port mirrors
 (place, auROC and PETH), seeded cases of split-half stability, of autocorrelation times, of the
 max-statistic correction, of smoothed rate maps, of held-out smoothing scores and of the place-field
-ratio and of per-state auROC masks, each with the framework's outputs. Regenerate it after a
+ratio, of per-state auROC masks and of place-cell reporting (bias-corrected information,
+events and frames used), each with the framework's outputs. Regenerate it after a
 framework change the port should follow, and commit it in CaLab with the framework commit it names.
 """
 
@@ -45,6 +46,9 @@ from cabana._selectors_null import (
     state_autocorrelation_time,
 )
 from cabana._shuffle import _max_stat_p, _p_values
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from calab_place_reporting import place_reporting_case  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -527,7 +531,8 @@ def main(out: Path) -> None:
         "free_onsets": free_onset_cases(),
         "auroc_state_masks": auroc_state_mask_cases(),
         "rate_maps": rate_map_cases(),
-        "place_session": place_session_case(),
+        "place_session": (place := place_session_case()),
+        "place_reporting": place_reporting_case(place, grid_states),
         "stability": [
             # min_occupancy_s 0.05 s at 10 Hz is one frame: every visited bin counts.
             stability_case("10 Hz, even counted frames", 1, 240, 10.0, 3, 2, odd=False),
