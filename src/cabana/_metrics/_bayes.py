@@ -78,6 +78,10 @@ class BayesianDecoder(Metric):
         Binarize activity (``> 0`` becomes 1, NaN becomes 0) before training and
         test windowing; ``False`` uses the (NaN-zeroed) amplitudes.  Ignored for
         ``likelihood="empirical"``, which discretises the raw activity itself.
+        Meant for deconvolved events: a continuous trace is nonzero on nearly
+        every frame, binarizes to nearly all ones and decodes at chance, so a
+        warning is raised when most cells are nonzero on more than half the
+        frames.  Use ``False`` for traces.
     window_s : float, default 0.25
         Total width (s) of the centred boxcar applied to the test activity.
         ``0`` disables it; otherwise the width is rounded to an odd number of
@@ -94,13 +98,18 @@ class BayesianDecoder(Metric):
     n_trial_blocks : int, default 10
         Gaussian likelihood only: number of contiguous training blocks standing
         in for "trials" when estimating per-(cell, state) mean and s.d.
-    sigma : {"per_state", "pooled"}, default "per_state"
-        Gaussian only.  ``"per_state"`` is Shuman 2020: each (cell, state) has
-        its own s.d. across training blocks, raised to the cell's mean s.d.; use
-        it when states have similar occupancy (e.g. spatial bins).  ``"pooled"``
-        shares one s.d. per cell, the block-count-weighted RMS of the per-state
-        block s.d.s (within-state variance, as in LDA); use it, or
-        ``likelihood="poisson"``, for unbalanced categorical states.  With
+    sigma : {"per_state", "pooled"}, default "pooled"
+        Gaussian only.  ``"pooled"`` shares one s.d. per cell, the
+        block-count-weighted RMS of the per-state block s.d.s (within-state
+        variance, as in LDA).  ``"per_state"`` is Shuman 2020: each (cell, state)
+        has its own s.d. across training blocks, raised to the cell's mean s.d.
+        Per-state sigma is not valid with the ``label_shuffle`` null: the shuffle
+        changes how the s.d.s are fitted, so the null decoder is worse than the
+        real one even without information (7 of 8 simulated animals with no
+        position information were significant at 1 s blocks; 0 of 8 pooled).
+        Pair it with ``circular_shift``.  Pooled sigma also decoded better in
+        the parameter study (``studies/decoding_params`` on branch
+        ``decoding-params``), for positions and behaviors.  With
         per-state sigma, rare states have few contributing blocks and noisy block
         means, hence a large sigma and a flat Gaussian, so whenever a cell is
         active the flattest (rarest) state wins and the decoder collapses onto a
@@ -131,6 +140,11 @@ class BayesianDecoder(Metric):
     **Tail.**  The class default is ``"lower"`` because the grid statistic is an
     *error*; ``resolve_tail`` returns ``"lower"`` when the target has a
     ``GridTopology`` and ``"upper"`` for categorical targets (recall).
+
+    **Comparing results.**  Compare decoders, settings and groups on
+    ``bias_corrected`` (score minus the null mean), not on ``z``: z follows the
+    spread of the null, which differs between likelihoods and settings (Poisson
+    reached z = 112 with a smaller gain over chance than Gaussian at z = 14).
 
     **State space.**  Requires an exclusive state space (``ValueError``
     otherwise); ``smooth_sigma_bins > 0`` requires a topology.
@@ -176,7 +190,7 @@ class BayesianDecoder(Metric):
     n_folds: int = Field(5, ge=2, description="Number of contiguous time-block CV folds.")
     n_trial_blocks: int = Field(10, ge=1, description="Training blocks standing in for trials.")
     sigma: Literal["per_state", "pooled"] = Field(
-        "per_state",
+        "pooled",
         description="Gaussian only: per-(cell, state) s.d. or one pooled s.d. per cell.",
     )
     prior: Literal["occupancy", "uniform"] = Field(
@@ -297,6 +311,8 @@ class BayesianDecoder(Metric):
         used &= valid[np.maximum(lab, 0)]
         idx = np.flatnonzero(used)
         y = lab[idx]
+        if self.binarize and self.likelihood != "empirical":
+            _warn_if_continuous(act[:, idx])
 
         decoded = np.full(n_time, -1, dtype=np.int64)
         conf_post = np.full(n_time, np.nan)
@@ -414,3 +430,17 @@ def _group(sorted_labels: np.ndarray, vals: np.ndarray):
 
 
 __all__ = ["BayesianDecoder"]
+
+
+def _warn_if_continuous(act: np.ndarray) -> None:
+    """Warn when most cells (rows) are nonzero on more than half the frames (a trace)."""
+    if act.size == 0:
+        return
+    nonzero = np.mean(np.nan_to_num(act) != 0, axis=1)
+    if np.median(nonzero) > 0.5:
+        warnings.warn(
+            "binarize=True on a signal that is nonzero on most frames: it binarizes to nearly "
+            "all ones and decodes at chance.  Use binarize=False for continuous traces.",
+            UserWarning,
+            stacklevel=3,
+        )
