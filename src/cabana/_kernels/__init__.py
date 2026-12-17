@@ -20,6 +20,8 @@ from ._levels import (
 )
 from ._ratemap import (
     contiguous_folds,
+    fold_splits,
+    gap_frames,
     rate_map,
     skaggs_information,
     split_half_masks,
@@ -46,6 +48,8 @@ __all__ = [
     "component_stats",
     "contiguous_folds",
     "dense_ranks",
+    "fold_splits",
+    "gap_frames",
     "joint_counts",
     "label_components",
     "level_edges",

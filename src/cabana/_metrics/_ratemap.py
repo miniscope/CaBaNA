@@ -5,6 +5,8 @@ from __future__ import annotations
 import numpy as np
 from .._kernels import (
     contiguous_folds,
+    fold_splits,
+    gap_frames,
     rate_map,
     smooth_grid,
     split_half_masks,
@@ -65,6 +67,8 @@ def rate_maps_from_sums(
 
 __all__ = [
     "contiguous_folds",
+    "fold_splits",
+    "gap_frames",
     "rate_maps_from_sums",
     "smooth_over_grid",
     "split_half_columns",
