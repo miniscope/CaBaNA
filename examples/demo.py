@@ -282,9 +282,14 @@ POSITION_WINDOW_S = 1.0
 
 
 def build_decoder_pipeline(n_shuffles: int) -> Pipeline:
-    """Naive-Bayes decoders on the full-rate session, each against a label_shuffle null."""
+    """Naive-Bayes decoders on the full-rate session, each against a label_shuffle null.
+
+    Per-state sigma gets a circular_shift null instead: label_shuffle changes how its s.d.s
+    are fitted, and the framework refuses that pairing.
+    """
     null = {"name": "label_shuffle", "block_s": 5.0}
     shuf = ShuffleConfig(n_shuffles=n_shuffles, null=null, seed=0)
+    shift = ShuffleConfig(n_shuffles=n_shuffles, null={"name": "circular_shift"}, seed=0)
     return Pipeline(
         analyses=[
             AnalysisSpec(
@@ -296,7 +301,7 @@ def build_decoder_pipeline(n_shuffles: int) -> Pipeline:
                     "window_s": POSITION_WINDOW_S,
                 },
                 states="position",
-                shuffle=shuf,
+                shuffle=shift,
                 masks=["speed"],
             ),
             AnalysisSpec(
@@ -390,7 +395,7 @@ def decoder_table(dec_results) -> pd.DataFrame:
                         else ""
                     ),
                     "sigma": (
-                        r.params.get("sigma", "per_state")
+                        r.params.get("sigma", "pooled")
                         if r.params.get("likelihood", "gaussian") == "gaussian"
                         else "-"
                     ),
@@ -1537,7 +1542,7 @@ def main(argv=None) -> int:
     ]
     bd_socs = [r for r in dec_results if r.target == "social_exclusive"]
     bd_soc = next(r for r in bd_socs if r.params.get("sigma") == "pooled")
-    bd_soc_ps = next(r for r in bd_socs if r.params.get("sigma", "per_state") == "per_state")
+    bd_soc_ps = next(r for r in bd_socs if r.params.get("sigma", "pooled") == "per_state")
     print(
         "\nPosition decoders (error = median over held-out frames, mm; "
         "p = median over states of the per-state p-values):"

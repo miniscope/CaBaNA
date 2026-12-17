@@ -101,6 +101,18 @@ def test_label_shuffle_tail_lower(sim):
     assert res.tail == "lower"
 
 
+def test_label_shuffle_refuses_per_state_sigma(sim):
+    s, st, mask = sim
+    cfg = ShuffleConfig(n_shuffles=5, null={"name": "label_shuffle"})
+    with pytest.raises(ValueError, match="not a valid null"):
+        shuffle_test(BayesianDecoder(sigma="per_state"), s.activity, st, mask, cfg, s.fs)
+    # per-state sigma with circular_shift, and Poisson with label_shuffle, still run
+    shift = ShuffleConfig(n_shuffles=5, null={"name": "circular_shift"})
+    shuffle_test(BayesianDecoder(sigma="per_state"), s.activity, st, mask, shift, s.fs)
+    shuffle_test(BayesianDecoder(likelihood="poisson", sigma="per_state"),
+                 s.activity, st, mask, cfg, s.fs)  # fmt: skip
+
+
 def test_min_frames_drops_state():
     rng = np.random.default_rng(1)
     n = 800

@@ -109,6 +109,21 @@ class LabelShuffle(Null):
 
     block_s: float = Field(1.0, gt=0, description="Block length in seconds.")
 
+    def check_target(self, metric: Metric, target: Target) -> None:
+        # The shuffled labels change how per-state sigma is fitted, so the null decoder is
+        # worse than the real one even without information (decoding parameter study:
+        # 7 of 8 simulated animals with no position information significant at 1 s blocks).
+        if (
+            getattr(metric, "name", None) == "bayesian_decoder"
+            and getattr(metric, "likelihood", None) == "gaussian"
+            and getattr(metric, "sigma", None) == "per_state"
+        ):
+            raise ValueError(
+                "label_shuffle is not a valid null for bayesian_decoder with sigma='per_state': "
+                "the shuffled labels change how the per-state s.d.s are fitted, so the test is "
+                "too optimistic.  Use sigma='pooled' or the circular_shift null."
+            )
+
     def surrogate(self, activity, target, mask, fs, rng) -> tuple[np.ndarray, Target]:
         n_time = activity.shape[1]
         block = max(1, int(round(self.block_s * fs)))
