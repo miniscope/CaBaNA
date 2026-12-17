@@ -102,6 +102,11 @@ class DecodeStates(Metric):
     (frames are used when at least one state is active).  ``multiclass`` requires
     an exclusive space (``ValueError`` otherwise).
 
+    **Comparing results.**  Compare decoders, settings and groups on
+    ``bias_corrected`` (score minus the null mean), not on ``z``: z follows the
+    spread of the null, which differs between likelihoods and settings (Poisson
+    reached z = 112 with a smaller gain over chance than Gaussian at z = 14).
+
     Extras (``extras``): ``confusion`` ``(n_states, 2, 2)`` ``[true, predicted]``
     with index 1 = in state (``one_vs_rest``) or ``(n_states, n_states)``
     ``[true, predicted]`` counts (``multiclass``; NaN outside valid states);

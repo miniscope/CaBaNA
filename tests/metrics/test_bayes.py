@@ -1,3 +1,5 @@
+import warnings
+
 import numpy as np
 import pytest
 
@@ -99,6 +101,18 @@ def test_label_shuffle_tail_lower(sim):
     assert res.tail == "lower"
 
 
+def test_label_shuffle_refuses_per_state_sigma(sim):
+    s, st, mask = sim
+    cfg = ShuffleConfig(n_shuffles=5, null={"name": "label_shuffle"})
+    with pytest.raises(ValueError, match="not a valid null"):
+        shuffle_test(BayesianDecoder(sigma="per_state"), s.activity, st, mask, cfg, s.fs)
+    # per-state sigma with circular_shift, and Poisson with label_shuffle, still run
+    shift = ShuffleConfig(n_shuffles=5, null={"name": "circular_shift"})
+    shuffle_test(BayesianDecoder(sigma="per_state"), s.activity, st, mask, shift, s.fs)
+    shuffle_test(BayesianDecoder(likelihood="poisson", sigma="per_state"),
+                 s.activity, st, mask, cfg, s.fs)  # fmt: skip
+
+
 def test_min_frames_drops_state():
     rng = np.random.default_rng(1)
     n = 800
@@ -181,7 +195,7 @@ def test_gaussian_expansion_matches_logpdf():
         float
     )
     s_te = rng.random((6, n_cells))
-    m = BayesianDecoder(n_trial_blocks=5)
+    m = BayesianDecoder(n_trial_blocks=5, sigma="per_state")
     ll = m._loglik_gaussian(xtr, oh, s_te, None)
     # recompute mu / sigma independently following the documented rule
     blocks = (np.arange(n_tr) * 5) // n_tr
@@ -237,4 +251,17 @@ def test_pooled_sigma_on_unbalanced_social_states(sim):
         for kw in ("per_state", "pooled")
     }
     assert acc["per_state"] < 0.15 and acc["pooled"] > 0.3, acc
-    assert BayesianDecoder().sigma == "per_state"
+    assert BayesianDecoder().sigma == "pooled"
+
+
+def test_binarize_warns_on_continuous_signal():
+    from cabana._metrics._bayes import _warn_if_continuous
+
+    rng = np.random.default_rng(0)
+    trace = rng.random((10, 200)) + 0.1  # cells x time, nonzero everywhere
+    with pytest.warns(UserWarning, match="binarize=True"):
+        _warn_if_continuous(trace)
+    events = trace * (rng.random((10, 200)) < 0.1)  # sparse, like deconvolved events
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        _warn_if_continuous(events)
