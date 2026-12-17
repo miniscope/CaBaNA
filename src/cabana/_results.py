@@ -286,6 +286,26 @@ class MetricResult(BaseModel):
             return np.full(v.shape, np.nan)
         return np.asarray(mi, float).reshape(v.shape)
 
+    @property
+    def latency_s(self) -> np.ndarray:
+        """PETH only: the null band's latency, kept only where the cell passes the test.
+
+        The band's ``latency_s`` extra (first time the curve leaves the band, at least
+        ``min_latency_bins`` bins) stays in the extras as a description.  Here it is NaN
+        unless the cell is significant (``significant_adj`` when a correction ran), so an
+        untuned cell gets a latency only when it is already a false positive.  In the PETH
+        parameter study the band alone gave a latency to 15% of untuned cells.  The value
+        is approximate: for responses starting 0.2 s after onset it was a median 0.35 s
+        late, and it depends on the bin width.  NaN without a shuffle or a null band.
+        """
+        v = np.asarray(self.values, float)
+        lat, sh = self.extras.get("latency_s"), self.shuffle
+        if self.metric != "peth" or lat is None or sh is None:
+            return np.full(v.shape, np.nan)
+        sig = sh.significant_adj if sh.significant_adj is not None else sh.significant
+        lat = np.asarray(lat, float).reshape(v.shape)
+        return np.where(np.asarray(sig, bool).reshape(v.shape), lat, np.nan)
+
     def _tag(self) -> dict[str, Any]:
         sh = self.shuffle
         return {
@@ -358,7 +378,8 @@ class MetricResult(BaseModel):
         ``bias_corrected`` is :attr:`ShuffleResult.bias_corrected` (value minus the null
         mean), both NaN without a shuffle; ``corrected_magnitude`` is
         :attr:`MetricResult.corrected_magnitude` (auROC only, else NaN), ``modulation_index``
-        :attr:`MetricResult.modulation_index` (PETH only, else NaN).  Compare groups on ``bias_corrected``, not
+        :attr:`MetricResult.modulation_index` and ``latency_s``
+        :attr:`MetricResult.latency_s` (PETH only, else NaN).  Compare groups on ``bias_corrected``, not
         ``value``: information-type metrics rise with event count alone.  ``analysis``
         is the unique analysis name, ``null`` the null's name (None without a
         shuffle), ``n_shuffles`` 0 without a shuffle.  Without a shuffle
@@ -389,6 +410,7 @@ class MetricResult(BaseModel):
             "bias_corrected",
             "corrected_magnitude",
             "modulation_index",
+            "latency_s",
             "analysis",
             "null",
             "n_shuffles",
@@ -425,6 +447,7 @@ class MetricResult(BaseModel):
         bc = col(None if sh is None else sh.bias_corrected, np.nan)
         cm = self.corrected_magnitude
         mi = self.modulation_index
+        lat = self.latency_s
 
         if self.values.ndim == 1:
             return pd.DataFrame(
@@ -443,6 +466,7 @@ class MetricResult(BaseModel):
                     "bias_corrected": bc,
                     "corrected_magnitude": cm,
                     "modulation_index": mi,
+                    "latency_s": lat,
                 }
             )
 
@@ -467,6 +491,7 @@ class MetricResult(BaseModel):
                 "bias_corrected": bc.ravel(),
                 "corrected_magnitude": cm.ravel(),
                 "modulation_index": mi.ravel(),
+                "latency_s": lat.ravel(),
             }
         )
 
@@ -497,6 +522,7 @@ class MetricResult(BaseModel):
                     "bias_corrected": nan if sh is None else sh.bias_corrected,
                     "corrected_magnitude": nan,
                     "modulation_index": nan,
+                    "latency_s": nan,
                 }
             )
         return pd.DataFrame(
@@ -516,6 +542,7 @@ class MetricResult(BaseModel):
                     "bias_corrected": np.nan,
                     "corrected_magnitude": np.nan,
                     "modulation_index": np.nan,
+                    "latency_s": np.nan,
                 }
             ]
         )
@@ -772,6 +799,7 @@ class ResultSet(BaseModel):
                     "bias_corrected",
                     "corrected_magnitude",
                     "modulation_index",
+                    "latency_s",
                     "correction",
                 ]
             )

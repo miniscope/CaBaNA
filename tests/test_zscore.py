@@ -25,6 +25,7 @@ LEAD = [
     "bias_corrected",
     "corrected_magnitude",
     "modulation_index",
+    "latency_s",
 ]
 
 
@@ -189,3 +190,17 @@ def test_corrected_magnitude_auroc_only() -> None:
     other = MetricResult(metric="m", target="t", level="cell", values=obs[:, 0], shuffle=_shuffle(
         obs[:, 0], np.zeros((5, 3)), null_mean=nm[:, 0], null_std=sd[:, 0]))  # fmt: skip
     assert np.isnan(other.corrected_magnitude).all()
+
+
+def test_latency_kept_only_for_significant_peth_cells() -> None:
+    """The band's latency reaches the table only where the cell passes the test."""
+    obs = np.zeros((3, 1))
+    lat = np.array([[0.3], [0.5], [np.nan]])
+    sig = np.array([[True], [False], [True]])
+    r = MetricResult(metric="peth", target="t", level="cell", values=obs, state_names=["a"],
+                     shuffle=_shuffle(obs, None, significant=sig), extras={"latency_s": lat})  # fmt: skip
+    np.testing.assert_array_equal(r.to_dataframe()["latency_s"], [0.3, np.nan, np.nan])
+    adj = _shuffle(obs, None, significant=sig, significant_adj=np.array([[False], [True], [True]]))
+    r2 = r.model_copy(update={"shuffle": adj})
+    np.testing.assert_array_equal(r2.latency_s[:, 0], [np.nan, 0.5, np.nan])
+    assert np.isnan(r.model_copy(update={"shuffle": None}).latency_s).all()

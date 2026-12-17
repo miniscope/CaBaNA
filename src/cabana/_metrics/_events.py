@@ -247,6 +247,11 @@ class PETH(Metric):
     of the ``ShuffleConfig`` null, is not multiplicity corrected, and does not change
     the tested statistic.  The shifted PETH is a gather over event windows, vectorised
     over shifts in blocks.
+    Report latencies from :attr:`MetricResult.latency_s` (the cell table's ``latency_s``),
+    which keeps them only for cells significant in the shuffle test: on its own the
+    pointwise band gives a latency to about 15% of untuned cells.  The simultaneous band
+    gives few false latencies but, on sparse events, a latency to few responsive cells
+    (3% in the PETH parameter study, against 63% pointwise), so pointwise is the default.
 
     **Simultaneous band (``band="simultaneous"``, CaLab's).**  Per bin, the event average
     is studentized across events, for the observed activity and for each shift.  Each
